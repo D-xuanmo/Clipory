@@ -7,7 +7,8 @@ let app = NSApplication.shared
 let root = FileManager.default.temporaryDirectory.appendingPathComponent("clipory-lifecycle-" + UUID().uuidString)
 let binary = URL(fileURLWithPath: CommandLine.arguments[1])
 var child: Process?
-func pause(_ duration: TimeInterval) { RunLoop.current.run(until: Date().addingTimeInterval(duration)) }
+func pause(_ duration: TimeInterval) { Thread.sleep(forTimeInterval:duration) }
+func receiverIsActive() -> Bool { DispatchQueue.main.sync { app.isActive } }
 func wait(_ description: String, until predicate: () -> Bool) throws {
     let deadline = Date().addingTimeInterval(8)
     while Date() < deadline {
@@ -52,18 +53,14 @@ func show(_ height:CGFloat) throws -> CGRect {
     key(9,flags:[.maskAlternate,.maskCommand])
     try wait("panel height \(height)") { frame()?.height == height }
     pause(0.35)
-    guard let r=frame(),r.height==height,NSApp.isActive else {throw Failure("unstable panel or receiver activation")}
+    guard let r=frame(),r.height==height,receiverIsActive() else {throw Failure("unstable panel or receiver activation")}
     return r
 }
 func test() throws {
     guard CGPreflightPostEventAccess() else {throw Failure("CGPreflightPostEventAccess() == false")}
     try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true)
     defer { stop(); try? FileManager.default.removeItem(at:root) }
-    app.setActivationPolicy(.regular); app.finishLaunching()
-    let screen=NSScreen.main!
-    let window=NSWindow(contentRect:screen.visibleFrame.insetBy(dx:32,dy:32),styleMask:[.titled,.resizable],backing:.buffered,defer:false)
-    window.title="Clipory lifecycle receiver"; app.activate(ignoringOtherApps:true);window.makeKeyAndOrderFront(nil)
-    try wait("active receiver"){app.isActive && window.isKeyWindow}
+    try wait("active receiver") { receiverIsActive() }
     try start()
     let r=try show(300)
     let point=CGPoint(x:r.midX,y:r.minY+8)
@@ -79,6 +76,22 @@ func test() throws {
     mouse(.leftMouseDown,outside);mouse(.leftMouseUp,outside)
     try wait("blur to hide"){frame()==nil}
     print("PASS: global shortcut, drag 300 -> 364, Esc, restart -> 364, outside click hid panel")
-    window.orderOut(nil)
+
 }
-do { try test() } catch { fputs("\(error)\n",stderr);exit(1) }
+final class Receiver:NSObject,NSApplicationDelegate {
+    var window:NSWindow!
+    func applicationDidFinishLaunching(_ notification:Notification){
+        let rect=NSScreen.main!.visibleFrame.insetBy(dx:32,dy:32)
+        window=NSWindow(contentRect:rect,styleMask:[.titled,.resizable],backing:.buffered,defer:false)
+        window.title="Clipory lifecycle receiver"
+        app.activate(ignoringOtherApps:true)
+        window.makeKeyAndOrderFront(nil)
+        DispatchQueue.global().async {
+            do {try test();exit(0)} catch {fputs("\(error)\n",stderr);exit(1)}
+        }
+    }
+}
+let receiver=Receiver()
+app.delegate=receiver
+app.setActivationPolicy(.regular)
+app.run()
