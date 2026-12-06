@@ -2,6 +2,7 @@ name: Build and native probes
 on:
   push:
     branches: [develop, main]
+    paths-ignore: [README.md, LICENSE, docs/spike-report.md]
   pull_request:
   workflow_dispatch:
 
@@ -45,6 +46,9 @@ jobs:
           ./build/clipory -spike clipboard
           swiftc docs/probes/receiver.swift -o build/receiver
           build/receiver build/clipory panel
+      - name: macOS paste receipt
+        if: runner.os == 'macOS' && matrix.arch == 'arm64'
+        run: build/receiver build/clipory paste
       - name: Windows clipboard and paste receipt
         if: runner.os == 'Windows'
         shell: powershell

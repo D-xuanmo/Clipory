@@ -4,7 +4,7 @@
 
 | 验收项 | 本次观测 |
 | --- | --- |
-| 全屏窗口上的 MyGo Panel | macOS arm64 通过。独立接收进程进入原生全屏，Panel 在活动 Space 可见。显示后的 500 ms 内每隔 50 ms 取得的前台 PID 均属于接收端。 |
+| 全屏窗口上的 MyGo Panel | macOS arm64 和同机 Rosetta 运行的 amd64 均通过。独立接收进程进入原生全屏，Panel 在活动 Space 可见。显示后的 500 ms 内每隔 50 ms 取得的前台 PID 均属于接收端。 |
 | 系统剪贴板读取与排除 | macOS 的独立 NSPasteboard 读回普通文本、观测到 changeCount 改变，两种排除标记通过。Linux/Xvfb 的独立读取进程读回普通文本并排除 KDE 密码标记。Windows x64 探针已编译，运行结果待验。 |
 | 键盘事件实际粘贴 | macOS 接收端已进入全屏，系统辅助功能检查失败，在写剪贴板与投递事件前退出。Windows x64 已编译，需交互桌面接收端确认。 |
 | 中文 FTS | SQLite 3.54.1 的 FTS5/trigram 通过中文子串和三个触发器实测，选用原生 trigram 索引。 |
@@ -27,6 +27,14 @@ build/receiver build/clipory panel
 ```text
 panel visible on active desktop; foreground receiver pid=73243 stayed active
 receiver entered native fullscreen; pid=73243
+PASS: fullscreen panel
+```
+
+Intel 二进制通过 Rosetta 复测了同一组剪贴板断言和全屏面板，下面是其面板输出。
+
+```text
+panel visible on active desktop; foreground receiver pid=83149 stayed active
+receiver entered native fullscreen; pid=83149
 PASS: fullscreen panel
 ```
 
