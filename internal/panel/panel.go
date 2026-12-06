@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/D-xuanmo/Clipory/internal/clipboard"
+	"github.com/D-xuanmo/Clipory/internal/core"
 	"github.com/D-xuanmo/Clipory/internal/pastekey"
 	"github.com/D-xuanmo/Clipory/internal/store"
 	design "github.com/D-xuanmo/Clipory/internal/ui"
@@ -22,84 +23,60 @@ import (
 )
 
 type Panel struct {
-	Window                      *mygo.Window
-	db                          *store.Store
-	dir                         string
-	monitor                     *clipboard.Monitor
-	foreground                  func() int
-	target                      int
-	targetWindow                uintptr
-	dragOriginY, dragHeight     int
-	shortcut                    string
-	colors                      design.Palette
-	hideOnBlur                  bool
-	height                      int
-	screen                      mygo.Rectangle
-	visible, quitting, dragging bool
-	generation                  uint64
-	query                       string
-	history                     store.PanelHistory
-	tab, selected               int64
-	scroll                      map[int64]*ui.ScrollState
-	search                      ui.Handle
-	editID                      int64 // -1 creates, positive renames
-	editName                    string
-	focusEditor                 bool
-	previewOpen, confirmOpen    bool
-	preview                     store.Card
-	previewText                 string
-	deleteTab, deleteClip       int64
-	notice                      string
-	noticeUntil                 time.Time
-	images                      map[string]*ui.Bitmap
+	Window                        *mygo.Window
+	OpenSettings                  func()
+	SettingsVisible               func() bool
+	BeforeToggle                  func()
+	db                            *store.Store
+	dir                           string
+	writeClip                     func(string, core.Clip) error
+	foreground                    func() int
+	target                        int
+	targetWindow                  uintptr
+	dragOriginY, dragHeight       int
+	shortcut                      string
+	shortcutAttempted, registered bool
+	colors                        design.Palette
+	cardWidth                     int
+	showSource, glass             bool
+	copyOnEnter                   bool
+	placement                     string
+	cursor                        mygo.Point
+	height                        int
+	screen                        mygo.Rectangle
+	visible, quitting, dragging   bool
+	generation                    uint64
+	query                         string
+	history                       store.PanelHistory
+	tab, selected                 int64
+	scroll                        map[int64]*ui.ScrollState
+	search                        ui.Handle
+	editID                        int64 // -1 creates, positive renames
+	editName                      string
+	focusEditor                   bool
+	previewOpen, confirmOpen      bool
+	preview                       store.Card
+	previewText                   string
+	previewCreated                time.Time
+	previewBytes                  int
+	deleteTab, deleteClip         int64
+	notice                        string
+	noticeUntil                   time.Time
+	images                        map[string]*ui.Bitmap
 }
 
 var ctx = context.Background()
-var ease = ui.CubicBezier(.2, .7, .3, 1)
 
 func New(db *store.Store, dir string, m *clipboard.Monitor, foreground func() int) (*Panel, error) {
-	p := &Panel{db: db, dir: dir, monitor: m, foreground: foreground, tab: store.HistoryTab, scroll: map[int64]*ui.ScrollState{}, images: map[string]*ui.Bitmap{}, colors: design.Dark}
-	theme, err := db.Setting(ctx, "appearance.theme")
-	if err != nil {
+	p := &Panel{db: db, dir: dir, writeClip: m.WriteClip, foreground: foreground, tab: store.HistoryTab, scroll: map[int64]*ui.ScrollState{}, images: map[string]*ui.Bitmap{}, colors: design.Dark}
+	p.Window = mygo.NewWindow(mygo.WindowOptions{Title: "Clipory", Panel: true, Hidden: true, Frameless: true, Transparent: true, DisableResize: true, Width: design.CardWidth, Height: design.PanelHeight, Content: ui.View(p.view)})
+	if err := p.ApplyPreferences(); err != nil {
+		p.Window.Destroy()
 		return nil, err
 	}
-	if theme == "light" {
-		p.colors = design.Light
-		mygo.Theme.SetSource(mygo.ThemeLight)
-	} else {
-		mygo.Theme.SetSource(mygo.ThemeDark)
-	}
-	value, err := db.Setting(ctx, "appearance.panel_height")
-	if err != nil {
-		return nil, err
-	}
-	p.height, err = strconv.Atoi(value)
-	if err != nil {
-		return nil, fmt.Errorf("panel height: %w", err)
-	}
-	value, err = db.Setting(ctx, "general.hide_on_blur")
-	if err != nil {
-		return nil, err
-	}
-	p.hideOnBlur, err = strconv.ParseBool(value)
-	if err != nil {
-		return nil, err
-	}
-	p.shortcut, err = db.Setting(ctx, "hotkey.toggle")
-	if err != nil {
-		return nil, err
-	}
-	material := mygo.VibrancyHUD
-	// Windows uses the translucent surface alone when native acrylic is unavailable.
-	if runtime.GOOS == "windows" {
-		material = mygo.VibrancyAcrylic
-	}
-	p.Window = mygo.NewWindow(mygo.WindowOptions{Title: "Clipory · 剪忆", Panel: true, Hidden: true, Frameless: true, Transparent: true, DisableResize: true, Width: design.CardWidth, Height: design.PanelHeight, Vibrancy: material, Content: ui.View(p.view)})
-	p.Window.OnBlur(func() {
-		if p.hideOnBlur {
-			p.hide(nil)
-		}
-	})
+	dismiss := func() { p.hide(nil) }
+	p.Window.OnBlur(dismiss)
+	watchOutsideClicks(p.Window, dismiss)
 	p.Window.OnClose(func(e *mygo.CloseEvent) {
 		if !p.quitting {
 			e.PreventDefault()
@@ -110,13 +87,96 @@ func New(db *store.Store, dir string, m *clipboard.Monitor, foreground func() in
 	mygo.App.OnQuitCanceled(func() { p.quitting = false })
 	return p, nil
 }
-func (p *Panel) Register() error { return mygo.GlobalShortcut.Register(p.shortcut, p.Toggle) }
+func (p *Panel) Shortcut() string { return p.shortcut }
+func (p *Panel) Register() error {
+	p.shortcutAttempted = true
+	err := mygo.GlobalShortcut.Register(p.shortcut, p.Toggle)
+	p.registered = err == nil
+	return err
+}
+
+// ApplyPreferences runs on the UI thread after a settings change. Keep the
+// previous shortcut registered until the replacement has been acquired.
+func (p *Panel) ApplyPreferences() error {
+	values := make(map[string]string)
+	for _, key := range []string{"hotkey.toggle", "general.position", "general.enter_action", "appearance.theme", "appearance.card_width", "appearance.panel_height", "appearance.show_source", "appearance.vibrancy"} {
+		value, err := p.db.Setting(ctx, key)
+		if err != nil {
+			return fmt.Errorf("%s: %w", key, err)
+		}
+		values[key] = value
+	}
+	height, err := strconv.Atoi(values["appearance.panel_height"])
+	if err != nil {
+		return err
+	}
+	width, err := strconv.Atoi(values["appearance.card_width"])
+	if err != nil {
+		return err
+	}
+	if width != 196 && width != design.CardWidth && width != 280 {
+		return fmt.Errorf("不支持的卡片宽度：%d", width)
+	}
+	newShortcut := values["hotkey.toggle"]
+	if p.shortcutAttempted && (!p.registered || newShortcut != p.shortcut) {
+		if err := mygo.GlobalShortcut.Register(newShortcut, p.Toggle); err != nil {
+			return err
+		}
+		if p.registered {
+			mygo.GlobalShortcut.Unregister(p.shortcut)
+		}
+		p.registered = true
+	}
+	p.shortcut = newShortcut
+	p.height, p.cardWidth = height, width
+	p.placement = values["general.position"]
+	p.copyOnEnter = values["general.enter_action"] == "copy"
+	p.showSource = values["appearance.show_source"] == "true"
+	p.glass = values["appearance.vibrancy"] == "true"
+	theme := mygo.ThemeSource(values["appearance.theme"])
+	if theme == "auto" {
+		theme = mygo.ThemeSystem
+	}
+	if theme != mygo.Theme.Source() {
+		mygo.Theme.SetSource(theme)
+	}
+	material := mygo.VibrancyNone
+	if p.glass {
+		material = mygo.VibrancyHUD
+		if runtime.GOOS == "windows" {
+			material = mygo.VibrancyAcrylic
+		}
+	}
+	p.Window.SetVibrancy(material)
+	if p.visible {
+		p.height = p.clampHeight(p.height)
+		p.Window.SetBounds(p.bounds())
+		shape(p.Window)
+		p.refresh()
+		p.Window.Invalidate()
+	}
+	return nil
+}
 func (p *Panel) Shutdown() {
 	p.quitting = true
 	p.generation++
-	mygo.GlobalShortcut.Unregister(p.shortcut)
+	if p.registered {
+		mygo.GlobalShortcut.Unregister(p.shortcut)
+	}
 }
 func (p *Panel) Toggle() {
+	settingsWasOpen := p.SettingsVisible != nil && p.SettingsVisible()
+	if p.BeforeToggle != nil {
+		p.BeforeToggle()
+	}
+	if settingsWasOpen && p.SettingsVisible() {
+		// The settings window can refuse to close during a database conversion.
+		return
+	}
+	if settingsWasOpen && p.visible {
+		p.Window.Show()
+		return
+	}
 	if p.visible {
 		p.hide(nil)
 	} else {
@@ -124,34 +184,53 @@ func (p *Panel) Toggle() {
 	}
 }
 func (p *Panel) Show() {
-	if p.visible || p.quitting {
+	if p.quitting {
+		return
+	}
+	if p.visible {
+		p.Window.Show()
 		return
 	}
 	p.target = p.foreground()
 	p.targetWindow = foregroundWindow()
-	p.screen = mygo.Screen.DisplayNearestPoint(mygo.Screen.CursorScreenPoint()).Bounds
+	p.cursor = mygo.Screen.CursorScreenPoint()
+	p.screen = mygo.Screen.DisplayNearestPoint(p.cursor).Bounds
 	p.height = p.clampHeight(p.height)
 	p.visible = true
 	p.refresh()
 	p.animate(true, nil)
 }
 func (p *Panel) clampHeight(h int) int {
-	cap := max(1, int(float64(p.screen.Height)*design.PanelMaxScreenFraction))
+	cap := min(design.PanelMaxHeight, max(1, p.screen.Height))
 	return min(cap, max(design.PanelMinHeight, h))
 }
 func (p *Panel) bounds() mygo.Rectangle {
-	return mygo.Rectangle{X: p.screen.X, Y: p.screen.Y + p.screen.Height - p.height, Width: p.screen.Width, Height: p.height}
+	b := mygo.Rectangle{X: p.screen.X, Y: p.screen.Y + p.screen.Height - p.height, Width: p.screen.Width, Height: p.height}
+	switch p.placement {
+	case "center", "cursor":
+		b.Width = min(p.screen.Width, 4*(p.cardWidth+design.CardGap)+design.SpaceL)
+		b.X = p.screen.X + (p.screen.Width-b.Width)/2
+		b.Y = p.screen.Y + (p.screen.Height-b.Height)/2
+		if p.placement == "cursor" {
+			b.X = max(p.screen.X, min(p.cursor.X-b.Width/2, p.screen.X+p.screen.Width-b.Width))
+			b.Y = max(p.screen.Y, min(p.cursor.Y+design.SpaceS, p.screen.Y+p.screen.Height-b.Height))
+		}
+	}
+	return b
 }
 func (p *Panel) hide(after func()) {
 	if !p.visible {
 		return
 	}
 	p.visible = false
+	p.notice = ""
 	p.editID = 0
 	p.previewOpen = false
 	p.confirmOpen = false
 	p.dragging = false
-	p.animate(false, after)
+	if p.Window != nil {
+		p.animate(false, after)
+	}
 }
 func (p *Panel) animate(open bool, after func()) {
 	p.generation++
@@ -172,7 +251,7 @@ func (p *Panel) animate(open bool, after func()) {
 			return
 		}
 		elapsed := float32(time.Since(start)) / float32(duration)
-		fraction := ease(min(1, elapsed))
+		fraction := design.MotionCurve(min(1, elapsed))
 		if !open {
 			fraction = 1 - fraction
 		}
@@ -256,26 +335,17 @@ func (p *Panel) switchTab(id int64) {
 	}
 	p.editID = 0
 }
-func (p *Panel) moveTab(step int) {
-	tabs := p.history.Tabs
-	for i, t := range tabs {
-		if t.ID == p.tab {
-			p.switchTab(tabs[(i+step+len(tabs))%len(tabs)].ID)
-			return
-		}
-	}
-}
 func (p *Panel) choose(i int) {
 	cards := p.cards()
 	if len(cards) == 0 {
 		return
 	}
-	i = max(0, min(len(cards)-1, i))
+	i = (i%len(cards) + len(cards)) % len(cards)
 	p.selected = cards[i].ID
 	pos := p.position()
-	left := float32(i * (design.CardWidth + design.CardGap))
+	left := float32(i * (p.cardWidth + design.CardGap))
 	pos.X = min(pos.X, left)
-	pos.X = max(pos.X, left+design.CardWidth-float32(p.screen.Width-2*design.SpaceL))
+	pos.X = max(pos.X, left+float32(p.cardWidth)-float32(p.bounds().Width-2*design.SpaceL))
 }
 func (p *Panel) write(id int64, paste bool) {
 	if id == 0 || !p.visible {
@@ -283,16 +353,14 @@ func (p *Panel) write(id int64, paste bool) {
 	}
 	c, err := p.db.Clip(ctx, id)
 	if err == nil {
-		err = p.monitor.WriteClip(p.dir, c)
+		err = p.writeClip(p.dir, c)
 	}
 	if err != nil {
 		p.report(err)
 		return
 	}
 	if !paste {
-		p.previewOpen = false
-		p.notice = "已复制"
-		p.noticeUntil = time.Now().Add(2 * time.Second)
+		p.hide(nil)
 		return
 	}
 	target := p.target

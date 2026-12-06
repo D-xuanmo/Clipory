@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	_ "embed"
 	"errors"
 	"flag"
 	"fmt"
@@ -23,14 +24,24 @@ import (
 	"github.com/egoist/mygo"
 )
 
+//go:embed VERSION
+var versionFile string
+
+var appVersion = strings.TrimSpace(versionFile)
+
 func main() {
-	mode := flag.String("spike", "", "clipboard | panel | paste | access")
+	showVersion := flag.Bool("version", false, "print the application version")
+	mode := flag.String("spike", "", "clipboard | panel | paste | copy | access")
 	target := flag.Int("target-pid", 0, "foreground receiver PID for the panel/paste fixture")
 	marker := flag.String("marker", "", "unique text expected by the paste fixture")
 	dump := flag.Bool("dump", false, "print the most recent 20 records as JSON")
 	query := flag.String("search", "", "search local history (up to 20 records)")
 	dir := flag.String("data-dir", "", "override the local data directory")
 	flag.Parse()
+	if *showVersion {
+		fmt.Println(appVersion)
+		return
+	}
 	var err error
 	if *mode != "" {
 		err = run(*mode, *target, *marker)
@@ -65,12 +76,12 @@ func run(mode string, pid int, marker string) error {
 		if runtime.GOOS == "darwin" {
 			return clipboard.Probe()
 		}
-	case "panel", "paste":
-		if pid <= 0 || (mode == "paste" && marker == "") {
+	case "panel", "paste", "copy":
+		if pid <= 0 || (mode != "panel" && marker == "") {
 			return errors.New("run with the dedicated desktop receiver in tests/probes")
 		}
 	default:
-		return errors.New("choose -spike clipboard, panel, paste or access")
+		return errors.New("choose -spike clipboard, panel, paste, copy or access")
 	}
 	mygo.App.SetName("Clipory Probe")
 	mygo.App.SetActivationPolicy(mygo.ActivationPolicyAccessory)
@@ -137,7 +148,7 @@ func panelProbe(mode string, pid int, marker string) error {
 		}
 	}
 	if marker == "" {
-		marker = "剪忆面板验收"
+		marker = "Clipory 面板验收"
 	}
 	_, err = db.Capture(context.Background(), core.Sample{Text: marker, Source: core.Source{App: "Clipory receiver"}}, "", time.Now())
 	if err != nil {
@@ -197,6 +208,9 @@ func panelProbe(mode string, pid int, marker string) error {
 	}
 	if picker.Window.IsVisible() {
 		return errors.New("panel did not close after receiver input")
+	}
+	if mode == "copy" {
+		return nil
 	}
 	time.Sleep(400 * time.Millisecond)
 	return pastekey.CheckAccess()

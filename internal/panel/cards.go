@@ -85,8 +85,25 @@ func relative(at int64, now time.Time) string {
 	}
 	return fmt.Sprintf("%d-%d", t.Month(), t.Day())
 }
+func groupName(card *store.Card, now time.Time) string {
+	if card.Tabs[store.FavoriteTab] {
+		return "收藏"
+	}
+	stamp := time.UnixMilli(card.LastUsed).In(now.Location())
+	if now.Sub(stamp) < time.Hour {
+		return "最近一小时"
+	}
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	if !stamp.Before(today) {
+		return "今天"
+	}
+	if !stamp.Before(today.AddDate(0, 0, -1)) {
+		return "昨天"
+	}
+	return "更早"
+}
 func (p *Panel) card(c *ui.Context, card *store.Card) {
-	tile := ui.Column(c.Key(card.ID)).Label(appName(card.App)+" · "+kinds[card.Kind]).Size(d.CardWidth, d.CardHeight).Shrink(0).Radius(d.RadiusL).Padding(d.SpaceM).Gap(d.SpaceS).Background(ui.Hex(p.colors.Surface2)).Border(1, ui.Hex(p.colors.Border))
+	tile := ui.Column(c.Key(card.ID)).Label(kinds[card.Kind]+"卡片").Size(float32(p.cardWidth), d.CardHeight).Shrink(0).Radius(d.RadiusL).Padding(d.SpaceM).Gap(d.SpaceS).Background(ui.Hex(p.colors.Surface2)).Border(1, ui.Hex(p.colors.Border))
 	hover := tile.Hovered()
 	selected := card.ID == p.selected
 	if hover {
@@ -97,10 +114,12 @@ func (p *Panel) card(c *ui.Context, card *store.Card) {
 	}
 	tile.Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(d.SpaceS).Children(func() {
-			p.appIcon(c, card)
-			app := ui.Text(c, appName(card.App)).SingleLine().Grow(1).FontSize(d.FontSmall).TextColor(ui.Hex(p.colors.Text2))
-			if hover || selected {
-				app.Margin(0, 3*d.SpaceXXL, 0, 0)
+			if p.showSource {
+				p.appIcon(c, card)
+				app := ui.Text(c, appName(card.App)).SingleLine().Grow(1).FontSize(d.FontSmall).TextColor(ui.Hex(p.colors.Text2))
+				if hover || selected {
+					app.Margin(0, 3*d.SpaceXXL, 0, 0)
+				}
 			}
 		})
 		p.body(c, card, card.Excerpt, false)
@@ -112,8 +131,8 @@ func (p *Panel) card(c *ui.Context, card *store.Card) {
 		})
 		if hover || selected {
 			ui.Row(c).Absolute().Top(d.SpaceXS).Right(d.SpaceXS).Gap(d.SpaceXS).Children(func() {
-				if p.action(c, "仅复制", copyIcon, false) {
-					p.write(card.ID, false)
+				if p.action(c, "预览", previewIcon, false) {
+					p.openPreview(card)
 				}
 				if p.action(c, pinLabel(card), pinIcon, card.Tabs[store.FavoriteTab]) {
 					p.membership(card, store.FavoriteTab)
@@ -126,7 +145,7 @@ func (p *Panel) card(c *ui.Context, card *store.Card) {
 	})
 	if tile.DoubleClicked() {
 		p.selected = card.ID
-		p.write(card.ID, true)
+		p.write(card.ID, false)
 	} else if tile.Clicked() {
 		p.selected = card.ID
 	}
@@ -137,12 +156,12 @@ func glyph(path string) *ui.SVG {
 	return ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="` + path + `"/></svg>`))
 }
 
-var copyIcon = glyph("M8 8h12v13H8z M16 5V3H3v13h2")
+var previewIcon = glyph("M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z")
 var pinIcon = glyph("M8 3h8l-1 7 4 5H5l4-5z M12 15v7")
 var deleteIcon = glyph("M3 6h18 M9 6V3h6v3 M6 6l1 15h10l1-15 M10 10v7 M14 10v7")
 
 func (p *Panel) action(c *ui.Context, name string, icon *ui.SVG, pinned bool) bool {
-	b := ui.ButtonBase(c.Key(name)).Label(name).Tooltip(name).Size(d.SpaceXXL, d.SpaceXXL).Radius(d.RadiusS).Center().Background(ui.Hex(p.colors.Surface3))
+	b := ui.ButtonBase(c.Key(name)).KeepFocus().Label(name).Tooltip(name).Size(d.SpaceXXL, d.SpaceXXL).Radius(d.RadiusS).Center().Background(ui.Hex(p.colors.Surface3))
 	col := p.colors.Text2
 	if pinned {
 		col = p.colors.Pin
@@ -159,7 +178,23 @@ func pinLabel(c *store.Card) string {
 	}
 	return "收藏"
 }
-func (p *Panel) askDelete(id int64) { p.deleteClip = id; p.deleteTab = 0; p.confirmOpen = true }
+func (p *Panel) askDelete(id int64) {
+	p.deleteClip = id
+	p.deleteTab = 0
+	p.confirmOpen = true
+}
+func (p *Panel) openPreview(card *store.Card) {
+	record, err := p.db.Clip(ctx, card.ID)
+	if err != nil {
+		p.report(err)
+		return
+	}
+	p.preview = *card
+	p.previewText = record.Content
+	p.previewCreated = time.UnixMilli(record.CreatedAt).Local()
+	p.previewBytes = record.Bytes
+	p.previewOpen = true
+}
 func (p *Panel) cardMenu(m *ui.Menu, c *store.Card) {
 	if m.Item("粘贴").Chosen() {
 		p.write(c.ID, true)
@@ -178,14 +213,7 @@ func (p *Panel) cardMenu(m *ui.Menu, c *store.Card) {
 		}
 	}).Disabled(len(p.history.Tabs) <= 2)
 	if m.Item("预览").Chosen() {
-		record, err := p.db.Clip(ctx, c.ID)
-		if err != nil {
-			p.report(err)
-		} else {
-			p.preview = *c
-			p.previewText = record.Content
-			p.previewOpen = true
-		}
+		p.openPreview(c)
 	}
 	m.Separator()
 	if m.Item("删除").Danger().Chosen() {
@@ -221,6 +249,7 @@ func (p *Panel) body(c *ui.Context, card *store.Card, content string, preview bo
 				swatch, err := ui.ParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><rect width="1" height="1" fill="` + strings.TrimSpace(content) + `"/></svg>`))
 				if err == nil {
 					ui.Image(c, swatch).Fill().Fit(ui.FillBox).Radius(d.RadiusM).Clip()
+					ui.Text(c, content).Absolute().Left(d.SpaceS).Bottom(d.SpaceS).Padding(d.SpaceXS, d.SpaceS).Radius(d.RadiusS).Background(ui.Hex(p.colors.Surface)).TextColor(ui.Hex(p.colors.Text))
 					return
 				}
 			}
@@ -257,18 +286,45 @@ func (p *Panel) body(c *ui.Context, card *store.Card, content string, preview bo
 func (p *Panel) dialogs(c *ui.Context, w, h float32) {
 	if p.previewOpen {
 		ui.DialogBase(c, &p.previewOpen, func(back, pane ui.Element) {
+			if !p.confirmOpen && c.Shortcut(0, ui.KeyEnter) {
+				p.write(p.preview.ID, true)
+				return
+			}
 			back.Background(ui.Hex(p.colors.Background).Alpha(.65))
 			pane.Width(min(w-2*d.SpaceL, d.PreviewWidth)).Height(min(h-2*d.SpaceS, d.PreviewBodyHeight+5*d.SpaceL)).Radius(d.RadiusL).Background(ui.Hex(p.colors.Surface)).Padding(d.SpaceL).Gap(d.SpaceM)
 			ui.Row(c).AlignItems(ui.Center).Gap(d.SpaceS).Children(func() {
 				ui.Text(c, kinds[p.preview.Kind]+"预览").FontSize(d.FontTitle).TextColor(ui.Hex(p.colors.Text))
-				p.appIcon(c, &p.preview)
-				ui.Text(c, appName(p.preview.App)).Grow(1).SingleLine().TextColor(ui.Hex(p.colors.Text2))
+				if p.showSource {
+					p.appIcon(c, &p.preview)
+					ui.Text(c, appName(p.preview.App)).Grow(1).SingleLine().TextColor(ui.Hex(p.colors.Text2))
+				}
 				if ui.Button(c, "×").Label("关闭预览").Clicked() {
 					p.previewOpen = false
 				}
 			})
 			p.body(c, &p.preview, p.previewText, true)
+			size := fmt.Sprintf("%d 字符", utf8.RuneCountInString(p.previewText))
+			if p.preview.Kind == "image" || p.preview.Kind == "files" {
+				size = fmt.Sprintf("%d 字节", p.previewBytes)
+			}
+			status := "普通记录"
+			if p.preview.Tabs[store.FavoriteTab] {
+				status = "已收藏"
+			}
+			ui.Text(c, fmt.Sprintf("复制时间 %s · %s · %s", p.previewCreated.Format("2006-01-02 15:04"), size, status)).FontSize(d.FontCaption).TextColor(ui.Hex(p.colors.Text2))
 			ui.Row(c).Gap(d.SpaceS).Children(func() {
+				if ui.Button(c, pinLabel(&p.preview)).Clicked() {
+					p.membership(&p.preview, store.FavoriteTab)
+					for _, card := range p.history.Cards[store.HistoryTab] {
+						if card.ID == p.preview.ID {
+							p.preview = *card
+							break
+						}
+					}
+				}
+				if ui.Button(c, "删除").Clicked() {
+					p.askDelete(p.preview.ID)
+				}
 				if ui.Button(c, "粘贴").Clicked() {
 					p.write(p.preview.ID, true)
 				}
@@ -291,7 +347,11 @@ func (p *Panel) dialogs(c *ui.Context, w, h float32) {
 				p.changed(p.db.DeleteTab(ctx, p.deleteTab))
 				delete(p.scroll, p.deleteTab)
 			} else {
-				p.changed(p.db.DeleteClip(ctx, p.deleteClip))
+				err := p.db.DeleteClip(ctx, p.deleteClip)
+				if err == nil && p.previewOpen && p.preview.ID == p.deleteClip {
+					p.previewOpen = false
+				}
+				p.changed(err)
 			}
 		}
 	}

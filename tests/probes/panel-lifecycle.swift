@@ -43,14 +43,21 @@ func start() throws {
     let p=Process(); p.executableURL=binary; p.arguments=["-data-dir",root.path]
     child=p; try p.run()
     try wait("SQLite startup") { FileManager.default.fileExists(atPath:root.appendingPathComponent("clipory.db").path) }
-    pause(0.8)
+    try wait("visible launch window") { frame() != nil }
+    // First launch shows onboarding. On later launches the picker is visible.
+    // Bring the independent receiver forward before testing the global chord.
+    DispatchQueue.main.sync { app.activate(ignoringOtherApps:true) }
+    try wait("receiver active") { receiverIsActive() }
 }
 func stop() {
     if let p=child, p.isRunning {p.terminate();p.waitUntilExit()}
     child=nil
 }
 func show(_ height:CGFloat) throws -> CGRect {
-    key(9,flags:[.maskAlternate,.maskCommand])
+    if frame()?.height == height {
+        key(49,flags:[.maskAlternate]);try wait("shortcut hid panel"){frame()==nil}
+    }
+    key(49,flags:[.maskAlternate])
     try wait("panel height \(height)") { frame()?.height == height }
     pause(0.35)
     guard let r=frame(),r.height==height,receiverIsActive() else {throw Failure("unstable panel or receiver activation")}

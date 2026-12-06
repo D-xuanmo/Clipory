@@ -1,9 +1,9 @@
-// macOS-only test fixture. Usage: receiver /path/to/clipory panel|paste
+// macOS-only test fixture. Usage: receiver /path/to/clipory panel|paste|double
 // A separate regular AppKit process owns the fullscreen Space and text view.
 import AppKit
 
 guard CommandLine.arguments.count == 3, ["panel", "paste", "double"].contains(CommandLine.arguments[2]) else {
-    fputs("usage: receiver CLIPORY panel|paste\n", stderr)
+    fputs("usage: receiver CLIPORY panel|paste|double\n", stderr)
     exit(2)
 }
 let binary = URL(fileURLWithPath: CommandLine.arguments[1])
@@ -63,7 +63,7 @@ final class Receiver: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
         }
         child.executableURL = binary
-        child.arguments = ["-spike",mode == "panel" ? mode : "paste","-target-pid",String(ProcessInfo.processInfo.processIdentifier),"-marker",marker]
+        child.arguments = ["-spike",mode == "double" ? "copy" : mode,"-target-pid",String(ProcessInfo.processInfo.processIdentifier),"-marker",marker]
         if mode != "panel" {
             let output = Pipe()
             child.standardOutput = output
@@ -91,7 +91,10 @@ final class Receiver: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     self.finish("probe exited \(process.terminationStatus)")
                     return
                 }
-                if mode != "panel", self.editor.string != self.marker { self.finish("receiver text mismatch: length=\(self.editor.string.count), editorFocused=\(self.window.firstResponder === self.editor), clipboardMatches=\(NSPasteboard.general.string(forType: .string) == self.marker)"); return }
+                if mode == "double", !self.editor.string.isEmpty || NSPasteboard.general.string(forType: .string) != self.marker {
+                    self.finish("panel closed without a copy or pasted into the receiver"); return
+                }
+                if mode == "paste", self.editor.string != self.marker { self.finish("receiver text mismatch: length=\(self.editor.string.count), editorFocused=\(self.window.firstResponder === self.editor), clipboardMatches=\(NSPasteboard.general.string(forType: .string) == self.marker)"); return }
                 self.finish(nil)
             }
         }
@@ -118,6 +121,7 @@ final class Receiver: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 Thread.sleep(forTimeInterval: 0.035)
             }
         }
+
     }
     func finish(_ failure: String?) {
         guard !finished else { return }
@@ -129,7 +133,8 @@ final class Receiver: NSObject, NSApplicationDelegate, NSWindowDelegate {
             if !saved.isEmpty && !NSPasteboard.general.writeObjects(saved) { error = "failed to restore clipboard" }
         }
         if let error { fputs(error + "\n", stderr) }
-        else { print(mode != "panel" ? "PASS: receiver text matched marker" : "PASS: fullscreen panel") }
+        else if mode == "double" { print("PASS: double click copied the marker and closed the panel without pasting") }
+        else { print(mode == "paste" ? "PASS: receiver text matched marker" : "PASS: fullscreen panel") }
         exit(error == nil ? 0 : 1)
     }
 }

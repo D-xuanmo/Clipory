@@ -1,29 +1,28 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"image"
-	"image/color"
-	"image/png"
 	"log"
 	"os"
 	"runtime"
 	"time"
 
+	"github.com/D-xuanmo/Clipory/assets"
 	"github.com/D-xuanmo/Clipory/internal/clipboard"
 	"github.com/D-xuanmo/Clipory/internal/core"
 	"github.com/D-xuanmo/Clipory/internal/iconcache"
 	"github.com/D-xuanmo/Clipory/internal/panel"
+	"github.com/D-xuanmo/Clipory/internal/preferences"
 	"github.com/D-xuanmo/Clipory/internal/store"
 	feedback "github.com/D-xuanmo/Clipory/internal/ui"
 	"github.com/egoist/mygo"
 )
 
 func history(dir, query string) error {
-	db, err := store.Open(dir)
+	db, err := store.OpenUser(dir)
 	if err != nil {
 		return err
 	}
@@ -34,56 +33,32 @@ func history(dir, query string) error {
 	}
 	return json.NewEncoder(os.Stdout).Encode(rows)
 }
-func trayPNG() ([]byte, error) {
-	img := image.NewNRGBA(image.Rect(0, 0, 32, 32))
-	ink := color.NRGBA{60, 112, 210, 255}
-	if runtime.GOOS == "darwin" {
-		ink = color.NRGBA{A: 255}
-	}
-	for y := 5; y < 29; y++ {
-		for x := 5; x < 27; x++ {
-			if x < 8 || x >= 24 || y < 8 || y >= 26 || (x >= 11 && x < 21 && (y == 14 || y == 19)) {
-				img.Set(x, y, ink)
-			}
-		}
-	}
-	for y := 2; y < 6; y++ {
-		for x := 11; x < 21; x++ {
-			img.Set(x, y, ink)
-		}
-	}
-	var b bytes.Buffer
-	err := png.Encode(&b, img)
-	return b.Bytes(), err
-}
 func collect(dir string) error {
 	if runtime.GOOS == "linux" {
 		return fmt.Errorf("Linux provides the clipboard probe only")
 	}
 	mygo.App.SetName("Clipory")
+	mygo.App.SetVersion(appVersion)
 	mygo.App.SetActivationPolicy(mygo.ActivationPolicyAccessory)
 	if !mygo.App.RequestSingleInstanceLock() {
-		return fmt.Errorf("could not acquire Clipory single-instance lock")
+		return nil // The existing collector receives OnSecondInstance.
 	}
-	db, err := store.Open(dir)
+	db, err := store.OpenUser(dir)
 	if err != nil {
 		return err
 	}
 	defer db.Close()
-	icon, err := trayPNG()
-	if err != nil {
-		return err
-	}
 	mygo.App.OnWindowAllClosed(func() {})
 	var startupErr error
 	mygo.App.WhenReady(func() {
-		tray, err := mygo.NewTray(mygo.TrayOptions{ID: "clipory", Icon: icon, IconIsTemplate: runtime.GOOS == "darwin", ToolTip: "Clipory"})
+		tray, err := mygo.NewTray(mygo.TrayOptions{ID: "clipory", Icon: assets.MenuTemplate, IconIsTemplate: true, ToolTip: "clipory"})
 		if err != nil {
 			startupErr = err
 			mygo.App.Quit()
 			return
 		}
-		m := &clipboard.Monitor{}
+		ctx := context.Background()
+		m := &clipboard.Monitor{Policy: func() (core.CapturePolicy, error) { return db.CapturePolicy(ctx) }}
 		picker, err := panel.New(db, dir, m, frontPID)
 		if err != nil {
 			startupErr = err
@@ -91,23 +66,72 @@ func collect(dir string) error {
 			mygo.App.Quit()
 			return
 		}
-		var items []*mygo.MenuItem
-		items = append(items, &mygo.MenuItem{Label: "打开剪忆", Click: func(*mygo.MenuItem, *mygo.Window) { picker.Show() }})
-		if err := picker.Register(); err != nil {
-			log.Printf("register panel shortcut: %v", err)
-			items = append(items, &mygo.MenuItem{Label: "快捷键不可用", Disabled: true})
+		shortcutErr := picker.Register()
+		var prefs *preferences.Window
+		refreshTray := func() error {
+			flag, err := db.Setting(ctx, "privacy.paused")
+			if err != nil {
+				return err
+			}
+			tip := "Clipory"
+			if flag == "true" {
+				tip += "（已暂停记录）"
+			}
+			tray.SetToolTip(tip)
+			items := []*mygo.MenuItem{
+				{Label: "打开 Clipory", Click: func(*mygo.MenuItem, *mygo.Window) { prefs.Dismiss(); picker.Show() }},
+				{Label: "设置…", Click: func(*mygo.MenuItem, *mygo.Window) { prefs.Show() }},
+			}
+			if flag == "true" {
+				items = append(items, &mygo.MenuItem{Label: "已暂停记录", Disabled: true})
+			}
+			if shortcutErr != nil {
+				items = append(items, &mygo.MenuItem{Label: "快捷键不可用，请在设置中更换", Disabled: true})
+			}
+			items = append(items, &mygo.MenuItem{Label: "首次使用指引", Click: func(*mygo.MenuItem, *mygo.Window) { prefs.ShowOnboarding() }})
+			if runtime.GOOS == "darwin" {
+				items = append(items, &mygo.MenuItem{Label: "辅助功能设置…", Click: func(*mygo.MenuItem, *mygo.Window) {
+					if err := feedback.OpenAccessibilitySettings(); err != nil {
+						log.Printf("open Accessibility settings: %v", err)
+					}
+				}})
+			}
+			items = append(items, &mygo.MenuItem{Label: "退出 Clipory", Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }})
+			tray.SetMenu(mygo.NewMenu(items))
+			return nil
 		}
-
-		if runtime.GOOS == "darwin" {
-			items = append(items, &mygo.MenuItem{Label: "辅助功能设置…", Click: func(*mygo.MenuItem, *mygo.Window) {
-				if err := feedback.OpenAccessibilitySettings(); err != nil {
-					log.Printf("open Accessibility settings: %v", err)
-				}
-			}})
+		prefs = preferences.New(db, func() error {
+			shortcutErr = picker.ApplyPreferences()
+			trayErr := refreshTray()
+			return errors.Join(shortcutErr, trayErr)
+		})
+		picker.OpenSettings = prefs.Show
+		picker.SettingsVisible = prefs.Visible
+		picker.BeforeToggle = prefs.Dismiss
+		if shortcutErr != nil {
+			log.Printf("register %s: %v", picker.Shortcut(), shortcutErr)
 		}
-		items = append(items, &mygo.MenuItem{Label: "退出 Clipory", Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }})
-		menu := mygo.NewMenu(items)
-		tray.SetMenu(menu)
+		if err := refreshTray(); err != nil {
+			startupErr = err
+			tray.Destroy()
+			mygo.App.Quit()
+			return
+		}
+		seen, err := db.Setting(ctx, "onboarding.seen")
+		if err != nil {
+			startupErr = err
+			tray.Destroy()
+			mygo.App.Quit()
+			return
+		}
+		openApp := func() {
+			if prefs.Visible() {
+				return
+			}
+			picker.Show()
+		}
+		mygo.App.OnActivate(func(bool) { openApp() })
+		mygo.App.OnSecondInstance(func([]string, string) { openApp() })
 		type entry struct {
 			sample core.Sample
 			icon   string
@@ -117,7 +141,28 @@ func collect(dir string) error {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			for e := range pending {
+			enforce := func() {
+				if err := db.EnforceRetention(ctx, time.Now()); err != nil {
+					log.Printf("history retention: %v", err)
+				}
+			}
+			enforce()
+			ticker := time.NewTicker(time.Hour)
+			defer ticker.Stop()
+			for {
+				var e entry
+				select {
+				case <-ticker.C:
+					enforce()
+					picker.Captured()
+					continue
+				case sample, ok := <-pending:
+					if !ok {
+						return
+					}
+					e = sample
+				}
+
 				if id, err := db.Capture(context.Background(), e.sample, e.icon, e.at); err != nil {
 					log.Printf("capture failed: %v", err)
 				} else if id != 0 {
@@ -141,6 +186,13 @@ func collect(dir string) error {
 			return
 		}
 		mygo.App.OnWillQuit(func(*mygo.QuitEvent) { picker.Shutdown(); stop(); close(pending); <-done; tray.Destroy() })
+		if !mygo.App.WasOpenedAtLogin() {
+			if seen != "true" {
+				prefs.ShowOnboarding()
+			} else {
+				openApp()
+			}
+		}
 		log.Print("Clipory clipboard monitor ready")
 	})
 	if err = mygo.App.Run(); err != nil {

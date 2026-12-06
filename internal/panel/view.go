@@ -3,7 +3,6 @@ package panel
 import (
 	"fmt"
 	"math"
-	"runtime"
 	"strconv"
 	"time"
 
@@ -14,27 +13,29 @@ import (
 )
 
 func (p *Panel) soft() ui.Color {
-	opacity := float32(.16)
-	if p.colors == d.Light {
-		opacity = .10
-	}
-	return ui.Hex(p.colors.Accent).Alpha(opacity)
+	return ui.Hex(p.colors.Accent).Alpha(p.colors.AccentSoftOpacity)
 }
 func (p *Panel) view(c *ui.Context) {
 	w, h := c.Size()
 	c.Root().Background(ui.Transparent)
-	if p.editID == 0 && !p.previewOpen && !p.confirmOpen {
-		p.keys(c)
+	if p.Window != nil {
+		p.colors = d.Light
+		if mygo.Theme.IsDark() {
+			p.colors = d.Dark
+		}
 	}
-	root := ui.Column(c).Fill().Radius(d.PanelTopRadius, d.PanelTopRadius, 0, 0).Clip().Background(ui.Hex(p.colors.Surface).Alpha(d.SurfaceOpacity)).TextColor(ui.Hex(p.colors.Text)).FontSize(d.FontBody)
+	surface := ui.Hex(p.colors.Surface)
+	if p.glass {
+		surface = surface.Alpha(d.SurfaceOpacity)
+	}
+	root := ui.Column(c).Fill().Radius(d.PanelTopRadius, d.PanelTopRadius, 0, 0).Clip().Background(surface).TextColor(ui.Hex(p.colors.Text)).FontSize(d.FontBody)
 	root.Children(func() {
 		p.grip(c)
 		content := func() {
 			p.toolbar(c, w)
 			p.strip(c, w)
-			p.footer(c, w)
 		}
-		const minContent = d.CardHeight + 2*d.SpaceS + 2*d.SpaceXL + d.SpaceXXL
+		const minContent = 2*d.SpaceXL + d.SpaceL + d.SpaceXS + d.CardHeight
 		if h < minContent+d.GripArea {
 			ui.Scroll(c.Key("compact")).Grow(1).Children(func() { ui.Column(c).FillWidth().MinHeight(minContent).Children(content) })
 		} else {
@@ -57,7 +58,7 @@ func (p *Panel) keys(c *ui.Context) {
 		p.hide(nil)
 		return
 	}
-	if c.Shortcut(ui.Cmd, ui.KeyF) {
+	if (!p.search.Focused(c) && c.Shortcut(0, ui.KeySlash)) || c.Shortcut(ui.Cmd, ui.KeyF) {
 		p.search.Focus(c)
 	}
 	for n := range 9 {
@@ -67,24 +68,50 @@ func (p *Panel) keys(c *ui.Context) {
 			return
 		}
 	}
+	for _, k := range []ui.Key{ui.KeyEnter, ui.KeyP, ui.KeyBackspace, ui.KeyDelete} {
+		if c.Shortcut(ui.Cmd, k) && !c.ShortcutRepeated() {
+			p.cardCommand(k)
+			return
+		}
+	}
+	if !p.search.Focused(c) && c.Shortcut(0, ui.KeySpace) {
+		if i := p.index(); i >= 0 {
+			p.openPreview(p.cards()[i])
+		}
+		return
+	}
 	for _, k := range []ui.Key{ui.KeyLeft, ui.KeyRight, ui.KeyUp, ui.KeyDown, ui.KeyEnter} {
 		if c.Shortcut(0, k) {
 			p.navigate(k)
 		}
 	}
 }
+func (p *Panel) cardCommand(k ui.Key) bool {
+	i := p.index()
+	if i < 0 {
+		return false
+	}
+	card := p.cards()[i]
+	switch k {
+	case ui.KeyEnter:
+		p.write(card.ID, false)
+	case ui.KeyP:
+		p.membership(card, store.FavoriteTab)
+	case ui.KeyBackspace, ui.KeyDelete:
+		p.askDelete(card.ID)
+	default:
+		return false
+	}
+	return true
+}
 func (p *Panel) navigate(k ui.Key) bool {
 	switch k {
-	case ui.KeyLeft:
-		p.moveTab(-1)
-	case ui.KeyRight:
-		p.moveTab(1)
-	case ui.KeyUp:
+	case ui.KeyLeft, ui.KeyUp:
 		p.choose(p.index() - 1)
-	case ui.KeyDown:
+	case ui.KeyRight, ui.KeyDown:
 		p.choose(p.index() + 1)
 	case ui.KeyEnter:
-		p.write(p.selected, true)
+		p.write(p.selected, !p.copyOnEnter)
 	default:
 		return false
 	}
@@ -116,10 +143,21 @@ func (p *Panel) grip(c *ui.Context) {
 		p.report(p.db.SetSetting(ctx, "appearance.panel_height", strconv.Itoa(p.height)))
 	}
 }
+
+var settingsIcon = glyph("M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-2.7 1.1V21a2 2 0 1 1-4 0v-.1A1.6 1.6 0 0 0 7.5 19.4l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1A1.6 1.6 0 0 0 3 15H3a2 2 0 1 1 0-4h.1A1.6 1.6 0 0 0 4.6 8.5l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1A1.6 1.6 0 0 0 10 4.6V4a2 2 0 1 1 4 0v.1a1.6 1.6 0 0 0 2.5 1.4l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0 1.1 2.7H21a2 2 0 1 1 0 4h-.1a1.6 1.6 0 0 0-1.5 1Z")
+
 func (p *Panel) toolbar(c *ui.Context, w float32) {
 	ui.Row(c).FillWidth().Height(2*d.SpaceXL).Padding(0, d.SpaceL).AlignItems(ui.Center).Gap(d.SpaceM).Children(func() {
 		field := ui.TextInputBase(c.Key("search"), &p.query).Bind(&p.search).Label("搜索剪切板").Placeholder("搜索剪切板…").Width(min(d.SearchMaxWidth, w*d.SearchWidthFraction)).Height(2*d.SpaceL).Shrink(0).Padding(0, d.SpaceM).Radius(d.RadiusM).Background(ui.Hex(p.colors.Surface2)).TextColor(ui.Hex(p.colors.Text)).CaretColor(ui.Hex(p.colors.Accent)).PlaceholderColor(ui.Hex(p.colors.Text3))
-		field.OnTextKey(func(k ui.TextKey) bool { return k.Mods == 0 && p.navigate(k.Key) })
+		field.OnTextKey(func(k ui.TextKey) bool {
+			if k.Mods == ui.Cmd {
+				return p.cardCommand(k.Key)
+			}
+			return k.Mods == 0 && p.navigate(k.Key)
+		})
+		if !field.Composing() && p.editID == 0 && !p.previewOpen && !p.confirmOpen {
+			p.keys(c)
+		}
 		if field.Focused() {
 			field.Border(1, ui.Hex(p.colors.Accent)).Shadow(0, 0, 0, d.FocusHalo, p.soft())
 		} else {
@@ -151,6 +189,18 @@ func (p *Panel) toolbar(c *ui.Context, w float32) {
 				}
 			})
 		})
+		if p.OpenSettings != nil {
+			button := ui.ButtonBase(c.Key("settings")).Label("设置").Tooltip("设置").Size(40, 40).Shrink(0).Center()
+			color := p.colors.Text2
+			if button.Hovered() || button.FocusVisible() {
+				color = p.colors.Accent
+			}
+			button.Children(func() { ui.Icon(c, settingsIcon).Size(18, 18).TextColor(ui.Hex(color)) })
+			if button.Clicked() {
+				p.hide(nil)
+				p.OpenSettings()
+			}
+		}
 	})
 }
 func (p *Panel) tabEditor(c *ui.Context) {
@@ -168,7 +218,7 @@ func (p *Panel) tabEditor(c *ui.Context) {
 }
 func (p *Panel) tabButton(c *ui.Context, t store.Tab) {
 	active := t.ID == p.tab
-	btn := ui.ButtonBase(c.Key(t.ID)).Label(t.Name).Height(2*d.SpaceL).Padding(0, d.SpaceM).Radius(d.RadiusPill).AlignItems(ui.Center)
+	btn := ui.ButtonBase(c.Key(t.ID)).KeepFocus().Label(t.Name).Height(2*d.SpaceL).Padding(0, d.SpaceM).Radius(d.RadiusPill).AlignItems(ui.Center)
 	col := p.colors.Text2
 	if active {
 		btn.Background(p.soft()).Border(1, ui.Hex(p.colors.Accent).Alpha(d.AccentBorderOpacity))
@@ -177,7 +227,7 @@ func (p *Panel) tabButton(c *ui.Context, t store.Tab) {
 	btn.Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(d.SpaceS).Children(func() {
 			ui.Text(c, t.Name).SingleLine().TextColor(ui.Hex(col))
-			ui.Text(c, strconv.Itoa(len(p.history.Cards[t.ID]))).FontSize(d.FontCaption).TextColor(ui.Hex(col))
+			ui.Text(c, strconv.Itoa(t.Count)).FontSize(d.FontCaption).TextColor(ui.Hex(col))
 		})
 	})
 	if btn.Clicked() {
@@ -216,18 +266,35 @@ func (p *Panel) strip(c *ui.Context, w float32) {
 		return
 	}
 	pos := p.position()
-	const stride = d.CardWidth + d.CardGap
+	stride := p.cardWidth + d.CardGap
 	// Leave spacers for offscreen records; scrolling never creates a view or
 	// decodes a thumbnail for the entire history.
-	first := max(0, min(len(cards)-1, int(pos.X/stride)-1))
-	end := min(len(cards), first+int(math.Ceil(float64(w/stride)))+4)
-	ui.ScrollHorizontal(c.Key(fmt.Sprintf("strip-%d", p.tab))).Label("卡片列表").Grow(1).TrackScroll(pos).Children(func() {
+	first := max(0, min(len(cards)-1, int(pos.X/float32(stride))-3))
+	end := min(len(cards), first+int(math.Ceil(float64(w)/float64(stride)))+7)
+	strip := ui.ScrollHorizontal(c.Key(fmt.Sprintf("strip-%d", p.tab))).Label("卡片列表").Grow(1).TrackScroll(pos)
+	strip.HandleInput(func(ev ui.InputEvent) bool {
+		if ev.Kind != ui.InputScroll || math.Abs(float64(ev.DY)) <= math.Abs(float64(ev.DX)) {
+			return false
+		}
+		pos.X = max(0, min(pos.X+ev.DY, float32(len(cards)*stride-d.CardGap+2*d.SpaceL)-w))
+		return true
+	})
+	strip.Children(func() {
 		ui.Row(c).FillHeight().AlignItems(ui.Center).Padding(0, d.SpaceL).Children(func() {
 			if first > 0 {
 				ui.Box(c).Width(float32(first * stride)).Shrink(0)
 			}
 			for i := first; i < end; i++ {
-				p.card(c, cards[i])
+				group := groupName(cards[i], c.Now())
+				firstInGroup := i == 0 || group != groupName(cards[i-1], c.Now())
+				ui.Column(c.Key(cards[i].ID)).Width(float32(p.cardWidth)).Shrink(0).Gap(d.SpaceXS).Children(func() {
+					if firstInGroup {
+						ui.Text(c, group).Height(d.SpaceL).FontSize(d.FontCaption).TextColor(ui.Hex(p.colors.Text2))
+					} else {
+						ui.Box(c).Height(d.SpaceL)
+					}
+					p.card(c, cards[i])
+				})
 				if i != len(cards)-1 {
 					ui.Box(c).Width(d.CardGap).Shrink(0)
 				}
@@ -236,28 +303,5 @@ func (p *Panel) strip(c *ui.Context, w float32) {
 				ui.Box(c).Width(float32((len(cards)-end)*stride - d.CardGap)).Shrink(0)
 			}
 		})
-	})
-}
-func (p *Panel) footer(c *ui.Context, w float32) {
-	name := ""
-	for _, t := range p.history.Tabs {
-		if t.ID == p.tab {
-			name = t.Name
-			break
-		}
-	}
-	ui.Row(c).FillWidth().Height(d.SpaceXXL).Padding(0, d.SpaceL).AlignItems(ui.Center).Gap(d.SpaceS).BorderWidth(1, 0, 0, 0).BorderColor(ui.Hex(p.colors.Border)).Children(func() {
-		ui.Text(c, fmt.Sprintf("%s · %d 条", name, len(p.cards()))).Grow(1).SingleLine().FontSize(d.FontSmall).TextColor(ui.Hex(p.colors.Text2))
-		if w < d.SearchMaxWidth {
-			return
-		}
-		mod := "Ctrl"
-		if runtime.GOOS == "darwin" {
-			mod = "⌘"
-		}
-		for _, pair := range [][2]string{{"← →", "分区"}, {"↑ ↓", "选择"}, {"↵", "粘贴"}, {mod + " F", "搜索"}, {"Esc", "关闭"}} {
-			ui.Text(c, pair[0]).Font("monospace").FontSize(d.FontCaption).Padding(0, d.SpaceXS).Border(1, ui.Hex(p.colors.Border)).Radius(d.RadiusS).Background(ui.Hex(p.colors.Surface2)).TextColor(ui.Hex(p.colors.Text2))
-			ui.Text(c, pair[1]).FontSize(d.FontCaption).TextColor(ui.Hex(p.colors.Text3))
-		}
 	})
 }

@@ -34,7 +34,8 @@ $form.Add_Shown({
     [void]$box.Focus()
     $start = New-Object Diagnostics.ProcessStartInfo
     $start.FileName = $Clipory
-    $start.Arguments = "-spike paste -target-pid $PID -marker $marker"
+    $action = if ($DoubleClick) { 'copy' } else { 'paste' }
+    $start.Arguments = "-spike $action -target-pid $PID -marker $marker"
     $start.UseShellExecute = $false
     $start.CreateNoWindow = $true
     $start.RedirectStandardOutput = $true
@@ -74,6 +75,10 @@ $timer.Add_Tick({
         if ($state.exitCode -ne 0) {
             $state.reason = 'injection process failed'
             $form.Close()
+        } elseif ($DoubleClick) {
+            $state.matched = !$box.Text -and ([Windows.Forms.Clipboard]::GetText() -ceq $marker)
+            $state.reason = 'panel closed without a copy or pasted into the receiver'
+            $form.Close()
         } elseif ($box.Text -ceq $marker) {
             $state.matched = $true
             $form.Close()
@@ -97,4 +102,5 @@ try { [void]$form.ShowDialog() } finally {
 if (!$state.matched) {
     throw "Paste failed: $($state.reason); process exit=$($state.exitCode); received length=$length"
 }
-Write-Output 'PASS: receiver text matched marker'
+if ($DoubleClick) { Write-Output 'PASS: double click copied the marker and closed the panel without pasting' }
+else { Write-Output 'PASS: receiver text matched marker' }
