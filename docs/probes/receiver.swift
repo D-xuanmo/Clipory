@@ -19,6 +19,16 @@ final class Receiver: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var preserveClipboard = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        let mainMenu = NSMenu()
+        let appMenuItem = NSMenuItem()
+        mainMenu.addItem(appMenuItem)
+        appMenuItem.submenu = NSMenu(title: "Clipory receiver")
+        let editItem = NSMenuItem()
+        mainMenu.addItem(editItem)
+        let edit = NSMenu(title: "Edit")
+        edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editItem.submenu = edit
+        NSApp.mainMenu = mainMenu
         window = NSWindow(contentRect: NSRect(x: 0,y: 0,width: 540,height: 240),
                           styleMask: [.titled, .resizable, .closable], backing: .buffered, defer: false)
         window.title = "Clipory M0 receiver"
@@ -60,7 +70,7 @@ final class Receiver: NSObject, NSApplicationDelegate, NSWindowDelegate {
         child.terminationHandler = { process in
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
                 guard process.terminationStatus == 0 else { self.finish("probe exited \(process.terminationStatus)"); return }
-                if mode == "paste", self.editor.string != self.marker { self.finish("receiver text mismatch"); return }
+                if mode == "paste", self.editor.string != self.marker { self.finish("receiver text mismatch: length=\(self.editor.string.count), editorFocused=\(self.window.firstResponder === self.editor), clipboardMatches=\(NSPasteboard.general.string(forType: .string) == self.marker)"); return }
                 self.finish(nil)
             }
         }
