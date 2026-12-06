@@ -3,9 +3,13 @@ package clipboard
 import (
 	"errors"
 	"fmt"
+	"github.com/D-xuanmo/Clipory/internal/core"
 	"github.com/ebitengine/purego"
 	"github.com/ebitengine/purego/objc"
+	"github.com/egoist/mygo"
+	"path/filepath"
 	"runtime"
+	"strings"
 )
 
 const concealed = "org.nspasteboard.ConcealedType"
@@ -45,8 +49,7 @@ func Probe() error {
 		if pb.Send(sel("changeCount")) == prior {
 			return errors.New("pasteboard changeCount did not advance")
 		}
-		types := pb.Send(sel("types"))
-		hidden := types.Send(sel("containsObject:"), nsString(concealed)) != 0 || types.Send(sel("containsObject:"), nsString(generated)) != 0
+		hidden := marked(pb)
 		if hidden != (mark != "") {
 			return fmt.Errorf("unexpected exclusion for mark %q", mark)
 		}
@@ -64,3 +67,50 @@ func Probe() error {
 }
 
 func ReadFixture() error { return errors.New("use the named pasteboard probe on macOS") }
+
+func general() objc.ID {
+	return objc.ID(objc.GetClass("NSPasteboard")).Send(objc.RegisterName("generalPasteboard"))
+}
+func sequence() (uint64, error) {
+	p := general()
+	if p == 0 {
+		return 0, errors.New("general pasteboard unavailable")
+	}
+	return uint64(p.Send(objc.RegisterName("changeCount"))), nil
+}
+func excluded() (bool, error) {
+	p := general()
+	if p == 0 {
+		return false, errors.New("general pasteboard unavailable")
+	}
+	return marked(p), nil
+}
+func marked(p objc.ID) bool {
+	types := p.Send(objc.RegisterName("types"))
+	return types.Send(objc.RegisterName("containsObject:"), nsString(concealed)) != 0 || types.Send(objc.RegisterName("containsObject:"), nsString(generated)) != 0
+}
+func goString(s objc.ID) string {
+	if s == 0 {
+		return ""
+	}
+	return objc.Send[string](s, objc.RegisterName("UTF8String"))
+}
+func source() core.Source {
+	// NSPasteboard has no public owner-PID getter. Respect an owner's
+	// explicit source bundle ID; the current frontmost app may be unrelated.
+	sel := objc.RegisterName
+	bundle := general().Send(sel("stringForType:"), nsString("org.nspasteboard.source"))
+	id := goString(bundle)
+	if id == "" {
+		return core.Source{}
+	}
+	ws := objc.ID(objc.GetClass("NSWorkspace")).Send(sel("sharedWorkspace"))
+	appURL := ws.Send(sel("URLForApplicationWithBundleIdentifier:"), bundle)
+	path := goString(appURL.Send(sel("path")))
+	app := ""
+	if path != "" {
+		app = strings.TrimSuffix(filepath.Base(path), ".app")
+	}
+	return core.Source{App: app, BundleID: id, Path: path}
+}
+func watchChanges(fn func()) (func(), error) { return mygo.Clipboard.OnChanged(fn), nil }

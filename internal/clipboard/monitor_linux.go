@@ -1,6 +1,8 @@
 package clipboard
 
 import (
+	"errors"
+	"github.com/D-xuanmo/Clipory/internal/core"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/transfer"
 	"slices"
@@ -19,4 +21,13 @@ func excluded() (bool, error) {
 	}
 	value, err := mygo.Clipboard.ReadFormat(hint)
 	return string(value) == "secret", err
+}
+
+// Linux has a desktop probe only in M1.
+func source() core.Source { return core.Source{} }
+func sequence() (uint64, error) {
+	return 0, errors.New("continuous collection is supported on macOS and Windows")
+}
+func watchChanges(func()) (func(), error) {
+	return nil, errors.New("Linux continuous collection is unavailable")
 }

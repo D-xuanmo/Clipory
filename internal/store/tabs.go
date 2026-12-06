@@ -1,0 +1,63 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"strings"
+	"time"
+)
+
+func (s *Store) CreateTab(ctx context.Context, name string) (int64, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return 0, errors.New("empty tab name")
+	}
+	r, err := s.db.ExecContext(ctx, `INSERT INTO tabs(name,position,created_at) SELECT ?,COALESCE(MAX(position),0)+1,? FROM tabs`, name, time.Now().UnixMilli())
+	if err != nil {
+		return 0, err
+	}
+	return r.LastInsertId()
+}
+func (s *Store) AddToTab(ctx context.Context, tab, clip int64) error {
+	// Tab 1 is the live history and never stores memberships.
+	if tab == 1 {
+		return errors.New("history already contains every live clip")
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var one int
+	if err = tx.QueryRowContext(ctx, "SELECT 1 FROM tabs,clips WHERE tabs.id=? AND clips.id=? AND clips.deleted_at IS NULL", tab, clip).Scan(&one); err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, "INSERT INTO tab_items(tab_id,clip_id,added_at) VALUES(?,?,?) ON CONFLICT DO NOTHING", tab, clip, time.Now().UnixMilli())
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+func (s *Store) DeleteTab(ctx context.Context, id int64) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	r, err := tx.ExecContext(ctx, "DELETE FROM tabs WHERE id=? AND builtin=0", id)
+	if err != nil {
+		return err
+	}
+	n, err := r.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return sql.ErrNoRows
+	}
+	if _, err = tx.ExecContext(ctx, "DELETE FROM tab_items WHERE tab_id=?", id); err != nil {
+		return err
+	}
+	return tx.Commit()
+}

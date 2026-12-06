@@ -4,6 +4,10 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"github.com/D-xuanmo/Clipory/internal/core"
+	"golang.org/x/sys/windows"
+	"path/filepath"
+	"strings"
 	"syscall"
 	"unsafe"
 
@@ -78,4 +82,81 @@ func excluded() (bool, error) {
 	var data [4]byte
 	kernel.NewProc("RtlMoveMemory").Call(uintptr(unsafe.Pointer(&data[0])), ptr, 4)
 	return binary.LittleEndian.Uint32(data[:]) == 0, nil
+}
+
+var user32 = syscall.NewLazyDLL("user32.dll")
+
+func sequence() (uint64, error) {
+	n, _, _ := user32.NewProc("GetClipboardSequenceNumber").Call()
+	return uint64(n), nil
+}
+func source() core.Source {
+	h, _, _ := user32.NewProc("GetClipboardOwner").Call()
+	if h == 0 {
+		return core.Source{}
+	}
+	var pid uint32
+	_, err := windows.GetWindowThreadProcessId(windows.HWND(h), &pid)
+	if err != nil || pid == 0 {
+		return core.Source{}
+	}
+	proc, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+	if err != nil {
+		return core.Source{}
+	}
+	defer windows.CloseHandle(proc)
+	buf := make([]uint16, 32768)
+	n := uint32(len(buf))
+	if windows.QueryFullProcessImageName(proc, 0, &buf[0], &n) != nil {
+		return core.Source{}
+	}
+	path := windows.UTF16ToString(buf[:n])
+	return core.Source{App: strings.TrimSuffix(filepath.Base(path), filepath.Ext(path)), Path: path}
+}
+
+// The message-only window runs on MyGo's UI thread. Register the listener
+// explicitly so a registration failure reaches the caller.
+func watchChanges(fn func()) (func(), error) {
+	class, _ := syscall.UTF16PtrFromString("STATIC")
+	h, _, err := user32.NewProc("CreateWindowExW").Call(0, uintptr(unsafe.Pointer(class)), 0, 0, 0, 0, 0, 0, ^uintptr(2), 0, 0, 0)
+	if h == 0 {
+		return nil, fmt.Errorf("CreateWindowExW: %w", err)
+	}
+	destroy := user32.NewProc("DestroyWindow")
+	setProc := user32.NewProc("SetWindowLongPtrW")
+	callProc := user32.NewProc("CallWindowProcW")
+	var original uintptr
+	const update = 0x031d
+	busy := false
+	last, _ := sequence()
+	callback := syscall.NewCallback(func(hwnd, msg, wp, lp uintptr) uintptr {
+		if msg == update {
+			current, _ := sequence()
+			if !busy && current != last {
+				busy = true
+				last = current
+				fn()
+				busy = false
+				if after, _ := sequence(); after != last {
+					user32.NewProc("PostMessageW").Call(hwnd, update, 0, 0)
+				}
+			}
+			return 0
+		}
+		r, _, _ := callProc.Call(original, hwnd, msg, wp, lp)
+		return r
+	})
+	const wndProc = ^uintptr(3) // GWLP_WNDPROC (-4)
+	original, _, err = setProc.Call(h, wndProc, callback)
+	if original == 0 {
+		destroy.Call(h)
+		return nil, fmt.Errorf("SetWindowLongPtrW: %w", err)
+	}
+	stop := func() { setProc.Call(h, wndProc, original); destroy.Call(h) }
+	ok, _, err := user32.NewProc("AddClipboardFormatListener").Call(h)
+	if ok == 0 {
+		stop()
+		return nil, fmt.Errorf("AddClipboardFormatListener: %w", err)
+	}
+	return func() { user32.NewProc("RemoveClipboardFormatListener").Call(h); stop() }, nil
 }

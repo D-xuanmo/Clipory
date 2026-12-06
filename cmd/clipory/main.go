@@ -1,4 +1,4 @@
-// Clipory's M0 entry point runs one native feasibility probe at a time.
+// Clipory collects local clipboard history, queries it, or runs native probes.
 package main
 
 import (
@@ -11,8 +11,8 @@ import (
 
 	"github.com/D-xuanmo/Clipory/internal/clipboard"
 	"github.com/D-xuanmo/Clipory/internal/pastekey"
+	"github.com/D-xuanmo/Clipory/internal/platform"
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -20,8 +20,26 @@ func main() {
 	mode := flag.String("spike", "", "clipboard | panel | paste | access")
 	target := flag.Int("target-pid", 0, "foreground receiver PID for the panel/paste fixture")
 	marker := flag.String("marker", "", "unique text expected by the paste fixture")
+	dump := flag.Bool("dump", false, "print the most recent 20 records as JSON")
+	query := flag.String("search", "", "search local history (up to 20 records)")
+	dir := flag.String("data-dir", "", "override the local data directory")
 	flag.Parse()
-	if err := run(*mode, *target, *marker); err != nil {
+	var err error
+	if *mode != "" {
+		err = run(*mode, *target, *marker)
+	} else {
+		if *dir == "" {
+			*dir, err = platform.DataDir()
+		}
+		if err == nil {
+			if *dump || *query != "" {
+				err = history(*dir, *query)
+			} else {
+				err = collect(*dir)
+			}
+		}
+	}
+	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
@@ -106,11 +124,11 @@ func panelProbe(mode string, pid int, marker string) error {
 		fmt.Printf("panel visible on active desktop; foreground receiver pid=%d stayed active\n", pid)
 		return nil
 	}
-	if err := mygo.Clipboard.Write(transfer.TextData(marker)); err != nil {
-		return err
-	}
-	if err := mygo.Clipboard.Flush(); err != nil {
-		return err
+	m := &clipboard.Monitor{}
+	var writeErr error
+	mygo.RunOnMain(func() { writeErr = m.WriteText(marker) })
+	if writeErr != nil {
+		return writeErr
 	}
 	panel.Hide()
 	time.Sleep(60 * time.Millisecond)

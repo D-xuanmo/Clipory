@@ -2,14 +2,10 @@ package store
 
 import (
 	"database/sql"
-	_ "embed"
 	"testing"
 
 	_ "modernc.org/sqlite"
 )
-
-//go:embed schema.sql
-var schema string
 
 func TestTrigram(t *testing.T) {
 	db, err := sql.Open("sqlite", ":memory:")

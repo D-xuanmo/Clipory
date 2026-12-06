@@ -57,6 +57,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           .\docs\probes\receiver.ps1 -Clipory (Resolve-Path .\build\clipory.exe)
 
+      - name: macOS collector end to end
+        if: runner.os == 'macOS' && matrix.arch == 'arm64'
+        run: python3 docs/probes/capture.py build/clipory
+      - name: Windows collector end to end
+        if: runner.os == 'Windows'
+        run: python docs/probes/capture.py build/clipory.exe
+
   linux-clipboard:
     runs-on: ubuntu-latest
     timeout-minutes: 20
