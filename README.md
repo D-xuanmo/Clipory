@@ -1,8 +1,10 @@
-# Clipory · 剪忆
+<img src="assets/Clipory-Logo.png" alt="Clipory 应用图标" width="96" height="96">
 
-Clipory 是面向 macOS 和 Windows 的本地剪贴板管理器，采用 MyGo 原生 UI 和纯 Go SQLite。当前分支提供常驻采集和 M2 底部面板。
+# Clipory
 
-Clipory is a local clipboard manager for macOS and Windows, built with MyGo and pure-Go SQLite. This branch contains the native probes, clipboard collector and bottom panel.
+Clipory 是面向 macOS 和 Windows 的本地剪贴板管理器。可以搜索剪贴板历史、收藏记录、创建自定义分区，并从浮动面板直接粘贴到当前应用。
+
+Clipory is a local clipboard manager for macOS and Windows. Search your history by content or source app, organize clips into tabs, and paste into the app you were using.
 
 ## 构建与测试 / Build and test
 
@@ -15,11 +17,22 @@ go test ./...
 go build -o build/clipory ./cmd/clipory
 ```
 
+在 macOS 上运行 `sh scripts/package-macos.sh` 打包。脚本默认使用本机 Apple Development 证书签名，在 `dist/` 中生成应用和 ZIP。本地构建的版本取自 [VERSION](cmd/clipory/VERSION)。
+
 Windows PowerShell:
 
 ```powershell
 $env:CGO_ENABLED = '0'
 go build -o build/clipory.exe ./cmd/clipory
+```
+
+### 标签打包
+
+向 GitHub 推送三段数字版本标签（如 `v0.0.1` 或 `0.0.1`）会触发 **Package Clipory**。三个平台的测试和打包全部通过后，工作流校验 ZIP 并发布到 [GitHub Releases](https://github.com/D-xuanmo/Clipory/releases)。下载时按设备选择 macOS Apple Silicon、macOS Intel 或 Windows x64。macOS 包采用 ad-hoc 签名，首次打开下载的应用时，可能需要在「系统设置 → 隐私与安全性」中允许打开。
+
+```sh
+git tag -a v0.0.1 -m 'Clipory 0.0.1'
+git push origin v0.0.1
 ```
 
 ## 使用 / Usage
@@ -30,7 +43,20 @@ go run ./cmd/clipory -dump           # 最近 20 条 / Latest 20 records as JSON
 go run ./cmd/clipory -search 剪贴板    # 在完整历史中搜索 / Search the complete history
 ```
 
-用托盘的「打开剪忆」或快捷键（macOS ⌥⌘V，Windows Ctrl+Alt+V）唤出底部面板。搜索结果按剪切板、收藏及自定义分区显示。左右键切分区，上下键选卡，回车或双击粘贴，Esc 关闭。点 ＋ 创建分区，右键卡片分配或预览，拖动顶部横条调高。
+首次手动打开应用会显示权限引导。以后双击应用、点托盘的「打开 Clipory」或按全局热键可打开面板。默认热键是 macOS 的 **⌥Space** 和 Windows 的 **Ctrl+Alt+V**，再按一次可收起。旧版 macOS 配置首次升级时，原默认 ⌥⌘V 会更新为 ⌥Space。
+
+| 操作 | 键盘或鼠标 |
+| --- | --- |
+| 搜索正文或来源应用 | `/` 或点击搜索框 |
+| 选择卡片 | 单击卡片或按 ← / → |
+| 收起面板并粘贴到之前的应用 | 按回车（默认） |
+| 预览 | 空格或右键选择「预览」 |
+| 复制并收起面板 | 双击卡片或按 ⌘↵（Windows 使用 Ctrl） |
+| 收藏 / 删除 | ⌘P / ⌘⌫（Windows 使用 Ctrl） |
+| 关闭预览或面板 | Esc |
+| 直接收起面板 | 点击面板外 |
+
+点 ＋ 创建分区，通过卡片右键菜单把记录加入分区。设置可从面板齿轮或托盘打开，包含通用、历史与存储、隐私、外观、关于和 Tab 管理。首次在 macOS 自动粘贴时，如提示缺少辅助功能权限，可先手动粘贴，再从提示或托盘打开系统设置授权。
 
 从托盘菜单退出。默认数据目录为 macOS 的 `~/Library/Application Support/Clipory` 或 Windows 的 `%LOCALAPPDATA%\Clipory`。使用 `-data-dir` 选择其他目录，采集、导出和搜索时传相同的目录。
 
@@ -42,11 +68,5 @@ Quit from the tray menu. The data directory holds the SQLite database, content-a
 - `-spike access` 在 macOS 查询当前进程的辅助功能和事件发送权限。Checks macOS event-posting permission without opening a system prompt.
 - [tests/probes](tests/probes) 中的测试窗口验证前台应用激活状态和实际粘贴文本。The receiver fixtures check foreground focus and the text delivered by keyboard injection.
 - `go test -v ./internal/store` 在内存 SQLite 数据库中验证中文子串和索引同步。Exercises Chinese substring matching and index maintenance in SQLite.
-
-## 里程碑 / Milestones
-
-M0 已验证原生 API。M1 提供持续采集、SQLite 持久化、五秒去重、搜索和最近 20 条查询。M2 实现底部面板。收藏及自定义 Tab 引用同一条记录，删除 Tab 仅解除关联，删除记录则影响所有 Tab。
-
-M0 verifies the native APIs. M1 adds continuous capture, storage, deduplication, search and a recent-history dump. M2 adds the bottom panel. Favorites and custom tabs reference shared clips. Removing a tab removes its memberships, while deleting a clip removes it from all tabs.
 
 [MIT License](LICENSE)

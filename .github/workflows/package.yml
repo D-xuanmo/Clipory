@@ -1,0 +1,92 @@
+name: Package Clipory
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+      - '[0-9]+.[0-9]+.[0-9]+'
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    if: github.event.deleted == false
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: macos-latest, target: macOS-arm64 }
+          - { runner: macos-15-intel, target: macOS-x86_64 }
+          - { runner: windows-latest, target: Windows-x64 }
+    defaults:
+      run:
+        shell: bash
+    env:
+      CGO_ENABLED: '0'
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Set the release version
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          printf '%s\n' "$version" > cmd/clipory/VERSION
+          echo "PACKAGE=Clipory-$version-$TARGET" >> "$GITHUB_ENV"
+      - name: Test
+        run: |
+          go vet ./...
+          go test -count=1 ./...
+      - name: Package macOS
+        if: runner.os == 'macOS'
+        run: |
+          sh scripts/package-macos.sh --identity -
+          app="dist/$PACKAGE-local/Clipory.app"
+          test "$("$app/Contents/MacOS/Clipory" -version)" = "${GITHUB_REF_NAME#v}"
+          mv "dist/$PACKAGE-local.zip" "dist/$PACKAGE.zip"
+      - name: Package Windows
+        if: runner.os == 'Windows'
+        run: |
+          mkdir -p build dist
+          go build -trimpath -ldflags="-H=windowsgui" -o build/Clipory.exe ./cmd/clipory
+          test "$(build/Clipory.exe -version | tr -d '\r')" = "${GITHUB_REF_NAME#v}"
+          cd build
+          python -m zipfile -c "../dist/$PACKAGE.zip" Clipory.exe
+      - uses: actions/upload-artifact@v7
+        with:
+          path: dist/${{ env.PACKAGE }}.zip
+          archive: false
+          if-no-files-found: error
+
+  release:
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          pattern: Clipory-*.zip
+          merge-multiple: true
+          skip-decompress: true
+      - name: Verify packages and publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          packages=()
+          for target in macOS-arm64 macOS-x86_64 Windows-x64; do
+            archive="dist/Clipory-$version-$target.zip"
+            unzip -tq "$archive"
+            packages+=("$archive")
+          done
+          gh release create "$GITHUB_REF_NAME" "${packages[@]}" \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --notes-from-tag --title "Clipory $version"
