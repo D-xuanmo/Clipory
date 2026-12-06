@@ -2,7 +2,7 @@ name: Build and native probes
 on:
   push:
     branches: [develop, main]
-    paths-ignore: [README.md, LICENSE, docs/spike-report.md]
+    paths-ignore: [README.md, LICENSE]
   pull_request:
   workflow_dispatch:
 
@@ -44,14 +44,14 @@ jobs:
         if: runner.os == 'macOS' && matrix.arch == 'arm64'
         run: |
           ./build/clipory -spike clipboard
-          swiftc docs/probes/receiver.swift -o build/receiver
+          swiftc tests/probes/receiver.swift -o build/receiver
           build/receiver build/clipory panel
-          swiftc docs/probes/fullscreen-safari.swift -o build/fullscreen-safari
+          swiftc tests/probes/fullscreen-safari.swift -o build/fullscreen-safari
           build/fullscreen-safari build/clipory
       - name: macOS panel resize, restart, Escape and blur
         if: runner.os == 'macOS' && matrix.arch == 'arm64'
         run: |
-          swiftc docs/probes/panel-lifecycle.swift -o build/panel-lifecycle
+          swiftc tests/probes/panel-lifecycle.swift -o build/panel-lifecycle
           build/panel-lifecycle build/clipory
       - name: macOS paste receipt
         if: runner.os == 'macOS' && matrix.arch == 'arm64'
@@ -64,15 +64,15 @@ jobs:
         run: |
           .\build\clipory.exe -spike clipboard
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          .\docs\probes\receiver.ps1 -Clipory (Resolve-Path .\build\clipory.exe)
-          .\docs\probes\receiver.ps1 -Clipory (Resolve-Path .\build\clipory.exe) -DoubleClick
+          .\tests\probes\receiver.ps1 -Clipory (Resolve-Path .\build\clipory.exe)
+          .\tests\probes\receiver.ps1 -Clipory (Resolve-Path .\build\clipory.exe) -DoubleClick
 
       - name: macOS collector end to end
         if: runner.os == 'macOS' && matrix.arch == 'arm64'
-        run: python3 docs/probes/capture.py build/clipory
+        run: python3 tests/probes/capture.py build/clipory
       - name: Windows collector end to end
         if: runner.os == 'Windows'
-        run: python docs/probes/capture.py build/clipory.exe
+        run: python tests/probes/capture.py build/clipory.exe
 
   linux-clipboard:
     runs-on: ubuntu-latest

@@ -1,8 +1,8 @@
 # Clipory · 剪忆
 
-Clipory 是面向 macOS 和 Windows 的本地剪贴板管理器，采用 MyGo 原生 UI 和纯 Go SQLite。当前分支提供常驻采集和 M2 底部面板。各平台的验收结果见 [spike 报告](docs/spike-report.md)。
+Clipory 是面向 macOS 和 Windows 的本地剪贴板管理器，采用 MyGo 原生 UI 和纯 Go SQLite。当前分支提供常驻采集和 M2 底部面板。
 
-Clipory is a local clipboard manager for macOS and Windows, built with MyGo and pure-Go SQLite. This branch contains the native probes, clipboard collector and bottom panel. See the [spike report](docs/spike-report.md) for measured results and remaining gates.
+Clipory is a local clipboard manager for macOS and Windows, built with MyGo and pure-Go SQLite. This branch contains the native probes, clipboard collector and bottom panel.
 
 ## 构建与测试 / Build and test
 
@@ -34,13 +34,13 @@ go run ./cmd/clipory -search 剪贴板    # 在完整历史中搜索 / Search th
 
 从托盘菜单退出。默认数据目录为 macOS 的 `~/Library/Application Support/Clipory` 或 Windows 的 `%LOCALAPPDATA%\Clipory`。使用 `-data-dir` 选择其他目录，采集、导出和搜索时传相同的目录。
 
-Quit from the tray menu. The data directory holds the SQLite database, content-addressed PNGs, thumbnails and source icons. Use the same `-data-dir` for capture and queries. See the [implementation notes](docs/implementation.md).
+Quit from the tray menu. The data directory holds the SQLite database, content-addressed PNGs, thumbnails and source icons. Use the same `-data-dir` for capture and queries.
 
 ## 探针 / Probes
 
 - `-spike clipboard` 检查普通文本与平台敏感标记。macOS 使用独立命名粘贴板。Windows/Linux 请使用空剪贴板的测试桌面。Checks ordinary text and platform confidentiality marks on a named macOS pasteboard or a disposable Windows/Linux desktop.
 - `-spike access` 在 macOS 查询当前进程的辅助功能和事件发送权限。Checks macOS event-posting permission without opening a system prompt.
-- `docs/probes` 的测试窗口验证前台应用激活状态和实际粘贴文本。The receiver fixtures check foreground focus and the text delivered by keyboard injection.
+- [tests/probes](tests/probes) 中的测试窗口验证前台应用激活状态和实际粘贴文本。The receiver fixtures check foreground focus and the text delivered by keyboard injection.
 - `go test -v ./internal/store` 在内存 SQLite 数据库中验证中文子串和索引同步。Exercises Chinese substring matching and index maintenance in SQLite.
 
 ## 里程碑 / Milestones

@@ -67,7 +67,7 @@ func run(mode string, pid int, marker string) error {
 		}
 	case "panel", "paste":
 		if pid <= 0 || (mode == "paste" && marker == "") {
-			return errors.New("run with the dedicated desktop receiver in docs/probes")
+			return errors.New("run with the dedicated desktop receiver in tests/probes")
 		}
 	default:
 		return errors.New("choose -spike clipboard, panel, paste or access")
