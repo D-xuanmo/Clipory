@@ -1,0 +1,125 @@
+// Clipory's M0 entry point runs one native feasibility probe at a time.
+package main
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"runtime"
+	"time"
+
+	"github.com/D-xuanmo/Clipory/internal/clipboard"
+	"github.com/D-xuanmo/Clipory/internal/pastekey"
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/transfer"
+	"github.com/egoist/mygo/ui"
+)
+
+func main() {
+	mode := flag.String("spike", "", "clipboard | panel | paste | access")
+	target := flag.Int("target-pid", 0, "foreground receiver PID for the panel/paste fixture")
+	marker := flag.String("marker", "", "unique text expected by the paste fixture")
+	flag.Parse()
+	if err := run(*mode, *target, *marker); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+func run(mode string, pid int, marker string) error {
+	switch mode {
+	case "access":
+		return pastekey.CheckAccess()
+	case "read-clipboard":
+	case "clipboard":
+		if runtime.GOOS == "darwin" {
+			return clipboard.Probe()
+		}
+	case "panel", "paste":
+		if pid <= 0 || (mode == "paste" && marker == "") {
+			return errors.New("run with the dedicated desktop receiver in docs/probes")
+		}
+		if mode == "paste" {
+			if err := pastekey.CheckAccess(); err != nil {
+				return err
+			}
+		}
+	default:
+		return errors.New("choose -spike clipboard, panel, paste or access")
+	}
+	mygo.App.SetName("Clipory Probe")
+	mygo.App.SetActivationPolicy(mygo.ActivationPolicyAccessory)
+	mygo.App.OnWindowAllClosed(func() {})
+	var result error
+	mygo.App.WhenReady(func() {
+		go func() {
+			if mode == "clipboard" {
+				result = clipboard.Probe()
+			} else if mode == "read-clipboard" {
+				mygo.RunOnMain(func() { result = clipboard.ReadFixture() })
+			} else {
+				result = panelProbe(mode, pid, marker)
+			}
+			mygo.App.Quit()
+		}()
+	})
+	if err := mygo.App.Run(); err != nil {
+		return err
+	}
+	return result
+}
+
+func panelProbe(mode string, pid int, marker string) error {
+	panel := mygo.NewWindow(mygo.WindowOptions{Title: "Clipory M0", Width: 280, Height: 88, Panel: true, Hidden: true,
+		Content: ui.View(func(c *ui.Context) { ui.Text(c, "Clipory M0") })})
+	defer panel.Destroy()
+	checkFocus := func() error {
+		var actual int
+		mygo.RunOnMain(func() { actual = frontPID() })
+		if actual != pid {
+			return fmt.Errorf("foreground pid=%d; expected receiver pid=%d", actual, pid)
+		}
+		return nil
+	}
+	if err := checkFocus(); err != nil {
+		return err
+	}
+	if runtime.GOOS == "windows" {
+		panel.ShowInactive()
+	} else {
+		panel.Show()
+	}
+	if mode == "panel" {
+		// AppKit activation and Space transitions finish asynchronously.
+		for i := 0; i < 10; i++ {
+			time.Sleep(50 * time.Millisecond)
+			if err := checkFocus(); err != nil {
+				return err
+			}
+		}
+		var visible bool
+		mygo.RunOnMain(func() { visible = visibleOnDesktop(panel) })
+		if !visible {
+			return errors.New("panel missing from active desktop")
+		}
+		fmt.Printf("panel visible on active desktop; foreground receiver pid=%d stayed active\n", pid)
+		return nil
+	}
+	if err := mygo.Clipboard.Write(transfer.TextData(marker)); err != nil {
+		return err
+	}
+	if err := mygo.Clipboard.Flush(); err != nil {
+		return err
+	}
+	panel.Hide()
+	time.Sleep(60 * time.Millisecond)
+	if err := checkFocus(); err != nil {
+		return fmt.Errorf("已复制，请手动粘贴: %w", err)
+	}
+	if err := pastekey.Post(); err != nil {
+		return fmt.Errorf("已复制，请手动粘贴: %w", err)
+	}
+	fmt.Println("key events posted; receiver must confirm text")
+	return nil
+}

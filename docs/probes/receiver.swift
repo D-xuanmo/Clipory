@@ -1,0 +1,87 @@
+// macOS-only test fixture. Usage: receiver /path/to/clipory panel|paste
+// A separate regular AppKit process owns the fullscreen Space and text view.
+import AppKit
+
+guard CommandLine.arguments.count == 3, ["panel", "paste"].contains(CommandLine.arguments[2]) else {
+    fputs("usage: receiver CLIPORY panel|paste\n", stderr)
+    exit(2)
+}
+let binary = URL(fileURLWithPath: CommandLine.arguments[1])
+let mode = CommandLine.arguments[2]
+
+final class Receiver: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    var window: NSWindow!
+    let editor = NSTextView()
+    let child = Process()
+    let marker = UUID().uuidString
+    var saved: [NSPasteboardItem] = []
+    var finished = false
+    var preserveClipboard = false
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        window = NSWindow(contentRect: NSRect(x: 0,y: 0,width: 540,height: 240),
+                          styleMask: [.titled, .resizable, .closable], backing: .buffered, defer: false)
+        window.title = "Clipory M0 receiver"
+        window.delegate = self
+        window.contentView = editor
+        window.collectionBehavior = [.fullScreenPrimary]
+        window.center()
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+        window.makeFirstResponder(editor)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { self.window.toggleFullScreen(nil) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 18) { self.finish("fullscreen/receiver timeout") }
+    }
+    func windowDidEnterFullScreen(_ notification: Notification) {
+        guard NSApp.isActive, window.isKeyWindow else { finish("receiver did not become foreground"); return }
+        print("receiver entered native fullscreen; pid=\(ProcessInfo.processInfo.processIdentifier)")
+        let check = Process()
+        check.executableURL = binary
+        check.arguments = ["-spike", "access"]
+        if mode == "paste" {
+            do { try check.run(); check.waitUntilExit() } catch { finish(error.localizedDescription); return }
+        }
+        if mode == "paste" && check.terminationStatus == 0 {
+            // Keep all representations in memory and restore only while our
+            // marker is current. Never log user clipboard contents.
+            preserveClipboard = true
+            for item in NSPasteboard.general.pasteboardItems ?? [] {
+                let copy = NSPasteboardItem()
+                for type in item.types {
+                    guard let data = item.data(forType: type), copy.setData(data, forType: type) else {
+                        finish("cannot preserve existing clipboard"); return
+                    }
+                }
+                saved.append(copy)
+            }
+        }
+        child.executableURL = binary
+        child.arguments = ["-spike",mode,"-target-pid",String(ProcessInfo.processInfo.processIdentifier),"-marker",marker]
+        child.terminationHandler = { process in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                guard process.terminationStatus == 0 else { self.finish("probe exited \(process.terminationStatus)"); return }
+                if mode == "paste", self.editor.string != self.marker { self.finish("receiver text mismatch"); return }
+                self.finish(nil)
+            }
+        }
+        do { try child.run() } catch { finish(error.localizedDescription) }
+    }
+    func finish(_ failure: String?) {
+        guard !finished else { return }
+        finished = true
+        if child.isRunning { child.terminate() }
+        var error = failure
+        if preserveClipboard, NSPasteboard.general.string(forType: .string) == marker {
+            NSPasteboard.general.clearContents()
+            if !saved.isEmpty && !NSPasteboard.general.writeObjects(saved) { error = "failed to restore clipboard" }
+        }
+        if let error { fputs(error + "\n", stderr) }
+        else { print(mode == "paste" ? "PASS: receiver text matched marker" : "PASS: fullscreen panel") }
+        exit(error == nil ? 0 : 1)
+    }
+}
+let app = NSApplication.shared
+let receiver = Receiver()
+app.delegate = receiver
+app.setActivationPolicy(.regular)
+app.run()

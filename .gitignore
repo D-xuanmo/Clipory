@@ -1,0 +1,11 @@
+/build/
+/dist/
+/clipory
+/clipory.exe
+*.app/
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+/blobs/
+.DS_Store

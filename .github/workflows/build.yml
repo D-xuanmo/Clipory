@@ -1,0 +1,69 @@
+name: Build and native probes
+on:
+  push:
+    branches: [develop, main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CGO_ENABLED: '0'
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            arch: arm64
+          - os: macos-latest
+            arch: amd64
+          - os: windows-latest
+            arch: amd64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Vet and test on the host
+        run: go vet ./... && go test -count=1 -v ./...
+      - name: Build target
+        shell: bash
+        env:
+          GOARCH: ${{ matrix.arch }}
+        run: |
+          mkdir -p build
+          go build -o "build/clipory$(go env GOEXE)" ./cmd/clipory
+      - name: macOS clipboard and fullscreen focus
+        if: runner.os == 'macOS' && matrix.arch == 'arm64'
+        run: |
+          ./build/clipory -spike clipboard
+          swiftc docs/probes/receiver.swift -o build/receiver
+          build/receiver build/clipory panel
+      - name: Windows clipboard and paste receipt
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          .\build\clipory.exe -spike clipboard
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\docs\probes\receiver.ps1 -Clipory (Resolve-Path .\build\clipory.exe)
+
+  linux-clipboard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Install isolated display
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-0 libayatana-appindicator3-1 xvfb xauth dbus-x11
+      - run: go build -o build/clipory ./cmd/clipory
+      - run: xvfb-run -a dbus-run-session -- ./build/clipory -spike clipboard
