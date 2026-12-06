@@ -17,6 +17,9 @@ final class Receiver: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var saved: [NSPasteboardItem] = []
     var finished = false
     var preserveClipboard = false
+    var returnWasPosted = false
+    var receiverGotReturn = false
+    var returnMonitor: Any?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let mainMenu = NSMenu()
@@ -46,6 +49,10 @@ final class Receiver: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard NSApp.isActive, window.isKeyWindow else { finish("receiver did not become foreground"); return }
         print("receiver entered native fullscreen; pid=\(ProcessInfo.processInfo.processIdentifier)")
         if mode != "panel" {
+            returnMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+                if self.returnWasPosted && event.keyCode == 36 { self.receiverGotReturn = true }
+                return event
+            }
             // Keep all representations in memory and restore only while our
             // marker is current. Never log user clipboard contents.
             preserveClipboard = true
@@ -70,11 +77,17 @@ final class Receiver: NSObject, NSApplicationDelegate, NSWindowDelegate {
             DispatchQueue.global().async {
                 let handle = output.fileHandleForReading
                 var lines = Data()
+                var shortcutPosted = false
                 while true {
                     let data = handle.availableData
                     if data.isEmpty { break }
                     lines.append(data)
-                    if let line = String(data: lines, encoding: .utf8), line.contains("M2 ready:") {
+                    guard let line = String(data: lines, encoding: .utf8) else { continue }
+                    if !shortcutPosted && line.contains("M2 shortcut ready:") {
+                        shortcutPosted = true
+                        DispatchQueue.main.async { self.postKey(49, flags: [.maskAlternate]) }
+                    }
+                    if line.contains("M2 ready:") {
                         print(line.trimmingCharacters(in: .whitespacesAndNewlines))
                         DispatchQueue.main.async { self.drivePanel() }
                         break
@@ -86,7 +99,7 @@ final class Receiver: NSObject, NSApplicationDelegate, NSWindowDelegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
                 guard process.terminationStatus == 0 else {
                     if mode != "panel" {
-                        print("manual paste marker available=\(NSPasteboard.general.string(forType: .string) == self.marker)")
+                        print("manual paste marker available=\(NSPasteboard.general.string(forType: .string) == self.marker), returnPosted=\(self.returnWasPosted), returnReachedReceiver=\(self.receiverGotReturn), receiverKey=\(self.window.isKeyWindow)")
                     }
                     self.finish("probe exited \(process.terminationStatus)")
                     return
@@ -100,15 +113,25 @@ final class Receiver: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         do { try child.run() } catch { finish(error.localizedDescription) }
     }
-    func drivePanel() {
+    func postKey(_ code: CGKeyCode, flags: CGEventFlags = []) {
         guard NSApp.isActive, child.isRunning else { finish("receiver lost activation"); return }
         guard CGPreflightPostEventAccess() else { finish("CGPreflightPostEventAccess() == false"); return }
-        if mode == "paste" {
-            for down in [true, false] {
-                CGEvent(keyboardEventSource: nil, virtualKey: 36, keyDown: down)?.post(tap: .cghidEventTap)
+        for down in [true, false] {
+            guard let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down) else {
+                finish("cannot create keyboard event"); return
             }
+            event.flags = flags
+            event.post(tap: .cghidEventTap)
+            if down { Thread.sleep(forTimeInterval: 0.03) }
+        }
+    }
+    func drivePanel() {
+        if mode == "paste" {
+            returnWasPosted = true
+            postKey(36)
             return
         }
+        guard NSApp.isActive, child.isRunning else { finish("receiver lost activation"); return }
         let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
         guard let entry = list.first(where: { ($0[kCGWindowOwnerPID as String] as? Int32) == child.processIdentifier }),
               let bounds = entry[kCGWindowBounds as String] as? [String: CGFloat],
@@ -126,6 +149,7 @@ final class Receiver: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func finish(_ failure: String?) {
         guard !finished else { return }
         finished = true
+        if let returnMonitor { NSEvent.removeMonitor(returnMonitor) }
         if child.isRunning { child.terminate() }
         var error = failure
         if preserveClipboard, NSPasteboard.general.string(forType: .string) == marker {

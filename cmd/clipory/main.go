@@ -156,6 +156,9 @@ func panelProbe(mode string, pid int, marker string) error {
 	}
 	var picker *panel.Panel
 	var display mygo.Rectangle
+	// The macOS receiver drives the same global hotkey a user presses in
+	// another app's fullscreen Space, then sends input without clicking first.
+	useHotkey := runtime.GOOS == "darwin" && mode != "panel"
 	mygo.RunOnMain(func() {
 		if got := frontPID(); got != pid {
 			err = fmt.Errorf("foreground pid=%d, expected %d", got, pid)
@@ -163,7 +166,9 @@ func panelProbe(mode string, pid int, marker string) error {
 		}
 		display = mygo.Screen.DisplayNearestPoint(mygo.Screen.CursorScreenPoint()).Bounds
 		picker, err = panel.New(db, dir, &clipboard.Monitor{}, frontPID)
-		if err == nil {
+		if err == nil && useHotkey {
+			err = picker.Register()
+		} else if err == nil {
 			picker.Show()
 		}
 	})
@@ -171,6 +176,17 @@ func panelProbe(mode string, pid int, marker string) error {
 		return err
 	}
 	defer picker.Window.Destroy()
+	if useHotkey {
+		defer mygo.RunOnMain(picker.Shutdown)
+		fmt.Printf("M2 shortcut ready: %s\n", picker.Shortcut())
+		deadline := time.Now().Add(5 * time.Second)
+		for !picker.Window.IsVisible() && time.Now().Before(deadline) {
+			time.Sleep(25 * time.Millisecond)
+		}
+		if !picker.Window.IsVisible() {
+			return errors.New("global shortcut did not show the panel over the fullscreen receiver")
+		}
+	}
 	for i := 0; i < 12; i++ {
 		time.Sleep(50 * time.Millisecond)
 		if runtime.GOOS == "darwin" {
@@ -187,7 +203,7 @@ func panelProbe(mode string, pid int, marker string) error {
 	if !visible || b.Width != display.Width || b.X != display.X || b.Y+b.Height != display.Y+display.Height || b.Height != 300 {
 		return fmt.Errorf("panel visible=%t frame=%+v display=%+v", visible, b, display)
 	}
-	fmt.Printf("M2 ready: frame=%+v display=%+v target=%d\n", b, display, pid)
+	fmt.Printf("M2 ready: frame=%+v display=%+v target=%d keyWindow=%t\n", b, display, pid, picker.Window.IsFocused())
 	if mode == "panel" {
 		if out := os.Getenv("CLIPORY_PROBE_SCREENSHOT"); out != "" {
 			data, err := picker.Window.CapturePage()
@@ -207,7 +223,7 @@ func panelProbe(mode string, pid int, marker string) error {
 		time.Sleep(25 * time.Millisecond)
 	}
 	if picker.Window.IsVisible() {
-		return errors.New("panel did not close after receiver input")
+		return fmt.Errorf("panel did not close after receiver input (keyWindow=%t)", picker.Window.IsFocused())
 	}
 	if mode == "copy" {
 		return nil
