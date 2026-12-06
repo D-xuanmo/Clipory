@@ -15,27 +15,46 @@ $marker = [Guid]::NewGuid().ToString()
 $timer = New-Object Windows.Forms.Timer
 $timer.Interval = 100
 $deadline = [DateTime]::UtcNow.AddSeconds(25)
-$script:matched = $false
-$script:probe = $null
+$state = @{ probe = $null; matched = $false; reason = 'form closed'; exitCode = $null }
 $form.Add_Shown({
     $form.Activate()
-    $box.Focus()
-    $script:probe = Start-Process -PassThru -NoNewWindow $Clipory -ArgumentList @('-spike','paste','-target-pid',$PID,'-marker',$marker)
+    [void]$box.Focus()
+    $start = New-Object Diagnostics.ProcessStartInfo
+    $start.FileName = $Clipory
+    $start.Arguments = "-spike paste -target-pid $PID -marker $marker"
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $state.probe = [Diagnostics.Process]::Start($start)
     $timer.Start()
 })
 $timer.Add_Tick({
-    if ($probe.HasExited -and $probe.ExitCode -eq 0 -and $box.Text -ceq $marker) {
-        $script:matched = $true
-        $form.Close()
-    } elseif (($probe.HasExited -and $probe.ExitCode -ne 0) -or [DateTime]::UtcNow -gt $deadline) {
+    if ($state.probe.HasExited) {
+        $state.probe.WaitForExit()
+        $state.exitCode = $state.probe.ExitCode
+        if ($state.exitCode -ne 0) {
+            $state.reason = 'injection process failed'
+            $form.Close()
+        } elseif ($box.Text -ceq $marker) {
+            $state.matched = $true
+            $form.Close()
+        }
+    }
+    if ([DateTime]::UtcNow -gt $deadline) {
+        $state.reason = 'receiver timeout'
         $form.Close()
     }
 })
 try { [void]$form.ShowDialog() } finally {
     $timer.Dispose()
-    if ($probe -and !$probe.HasExited) { $probe.Kill() }
+    if ($state.probe) {
+        if (!$state.probe.HasExited) { $state.probe.Kill() }
+        $state.probe.Dispose()
+    }
+    $length = $box.Text.Length
     if ([Windows.Forms.Clipboard]::GetText() -ceq $marker) { [Windows.Forms.Clipboard]::Clear() }
     $form.Dispose()
 }
-if (!$matched) { throw 'Paste was not received in the foreground test textbox' }
+if (!$state.matched) {
+    throw "Paste failed: $($state.reason); process exit=$($state.exitCode); received length=$length"
+}
 Write-Output 'PASS: receiver text matched marker'
