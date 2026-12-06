@@ -85,9 +85,10 @@ PASS: receiver text matched marker
 
 ```console
 $ build/receiver build/clipory paste
-Accessibility permission missing; open System Settings > Privacy & Security > Accessibility
+已复制，请手动粘贴: Accessibility permission missing; open System Settings > Privacy & Security > Accessibility
 probe exited 1
-receiver entered native fullscreen; pid=75167
+receiver entered native fullscreen; pid=16747
+manual paste marker available=true
 ```
 
 需要在「系统设置 → 隐私与安全性 → 辅助功能」授权运行探针的程序，在同一登录桌面重跑该命令。成功标准为接收文本框得到本次 UUID 并输出 `PASS: receiver text matched marker`。普通用户的 Windows 测试使用相同完整性级别的文本框。注入前两端都检查接收进程仍在前台。

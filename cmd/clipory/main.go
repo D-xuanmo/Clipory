@@ -12,6 +12,7 @@ import (
 	"github.com/D-xuanmo/Clipory/internal/clipboard"
 	"github.com/D-xuanmo/Clipory/internal/pastekey"
 	"github.com/D-xuanmo/Clipory/internal/platform"
+	feedback "github.com/D-xuanmo/Clipory/internal/ui"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
@@ -49,6 +50,10 @@ func run(mode string, pid int, marker string) error {
 	switch mode {
 	case "access":
 		return pastekey.CheckAccess()
+	case "write-clipboard":
+		if marker == "" {
+			return errors.New("missing fixture marker")
+		}
 	case "read-clipboard":
 	case "clipboard":
 		if runtime.GOOS == "darwin" {
@@ -57,11 +62,6 @@ func run(mode string, pid int, marker string) error {
 	case "panel", "paste":
 		if pid <= 0 || (mode == "paste" && marker == "") {
 			return errors.New("run with the dedicated desktop receiver in docs/probes")
-		}
-		if mode == "paste" {
-			if err := pastekey.CheckAccess(); err != nil {
-				return err
-			}
 		}
 	default:
 		return errors.New("choose -spike clipboard, panel, paste or access")
@@ -74,6 +74,8 @@ func run(mode string, pid int, marker string) error {
 		go func() {
 			if mode == "clipboard" {
 				result = clipboard.Probe()
+			} else if mode == "write-clipboard" {
+				mygo.RunOnMain(func() { result = (&clipboard.Monitor{}).WriteText(marker) })
 			} else if mode == "read-clipboard" {
 				mygo.RunOnMain(func() { result = clipboard.ReadFixture() })
 			} else {
@@ -132,11 +134,13 @@ func panelProbe(mode string, pid int, marker string) error {
 	}
 	panel.Hide()
 	time.Sleep(60 * time.Millisecond)
-	if err := checkFocus(); err != nil {
-		return fmt.Errorf("已复制，请手动粘贴: %w", err)
+	err := checkFocus()
+	if err == nil {
+		err = pastekey.Post()
 	}
-	if err := pastekey.Post(); err != nil {
-		return fmt.Errorf("已复制，请手动粘贴: %w", err)
+	if err != nil {
+		feedback.ShowPasteFallback(errors.Is(err, pastekey.ErrAccessibility))
+		return fmt.Errorf("%s: %w", feedback.CopiedFallback, err)
 	}
 	fmt.Println("key events posted; receiver must confirm text")
 	return nil

@@ -45,17 +45,14 @@ final class Receiver: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func windowDidEnterFullScreen(_ notification: Notification) {
         guard NSApp.isActive, window.isKeyWindow else { finish("receiver did not become foreground"); return }
         print("receiver entered native fullscreen; pid=\(ProcessInfo.processInfo.processIdentifier)")
-        let check = Process()
-        check.executableURL = binary
-        check.arguments = ["-spike", "access"]
         if mode == "paste" {
-            do { try check.run(); check.waitUntilExit() } catch { finish(error.localizedDescription); return }
-        }
-        if mode == "paste" && check.terminationStatus == 0 {
             // Keep all representations in memory and restore only while our
             // marker is current. Never log user clipboard contents.
             preserveClipboard = true
             for item in NSPasteboard.general.pasteboardItems ?? [] {
+                if item.types.contains(NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")) {
+                    finish("use a disposable desktop for the paste fixture when private content is present"); return
+                }
                 let copy = NSPasteboardItem()
                 for type in item.types {
                     guard let data = item.data(forType: type), copy.setData(data, forType: type) else {
@@ -69,7 +66,13 @@ final class Receiver: NSObject, NSApplicationDelegate, NSWindowDelegate {
         child.arguments = ["-spike",mode,"-target-pid",String(ProcessInfo.processInfo.processIdentifier),"-marker",marker]
         child.terminationHandler = { process in
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                guard process.terminationStatus == 0 else { self.finish("probe exited \(process.terminationStatus)"); return }
+                guard process.terminationStatus == 0 else {
+                    if mode == "paste" {
+                        print("manual paste marker available=\(NSPasteboard.general.string(forType: .string) == self.marker)")
+                    }
+                    self.finish("probe exited \(process.terminationStatus)")
+                    return
+                }
                 if mode == "paste", self.editor.string != self.marker { self.finish("receiver text mismatch: length=\(self.editor.string.count), editorFocused=\(self.window.firstResponder === self.editor), clipboardMatches=\(NSPasteboard.general.string(forType: .string) == self.marker)"); return }
                 self.finish(nil)
             }

@@ -72,12 +72,18 @@ with tempfile.TemporaryDirectory() as temp:
             assert len([r for r in records() if r["content"] == token]) == 1
             copy("private-" + token, concealed=True)
             time.sleep(0.8)
+            own = "writeback-" + token
+            subprocess.run([str(binary), "-spike", "write-clipboard", "-marker", own], check=True)
+            time.sleep(0.8)
+            assert count(own) == 0, "Clipory captured its own writeback"
+            copy(own)
+            eventually(lambda: count(own) == 1, "external re-copy of writeback missing")
             copy("final-" + token)
             eventually(lambda: count("final-" + token) == 1, "final change missing")
             assert count("private-" + token) == 0
             result = json.loads(subprocess.check_output([*args, "-search", token[9:16]]))
-            assert {row["content"] for row in result} == {token, "final-" + token}
-            print("PASS: OS change -> capture -> SQLite -> dump/search; duplicate count=2; concealed rows=0")
+            assert {row["content"] for row in result} == {token, own, "final-" + token}
+            print("PASS: OS change -> capture -> SQLite -> dump/search; duplicate count=2; concealed rows=0; self-write rows=0; external re-copy=1")
         finally:
             collector.terminate()
             try:

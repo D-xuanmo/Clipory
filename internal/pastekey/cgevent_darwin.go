@@ -16,7 +16,7 @@ func CheckAccess() error {
 	purego.RegisterLibFunc(&trusted, lib, "AXIsProcessTrusted")
 	purego.RegisterLibFunc(&allowed, lib, "CGPreflightPostEventAccess")
 	if !trusted() || !allowed() {
-		return errors.New("Accessibility permission missing; open System Settings > Privacy & Security > Accessibility")
+		return ErrAccessibility
 	}
 	return nil
 }

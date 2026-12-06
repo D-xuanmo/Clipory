@@ -10,6 +10,9 @@ import (
 	"github.com/egoist/mygo/transfer"
 )
 
+// Private format carried alongside the portable text representation.
+const writebackFormat transfer.Format = "application/vnd.clipory.writeback"
+
 // Monitor tracks the native change sequence. All methods run on the UI thread.
 type Monitor struct {
 	own     uint64
@@ -22,7 +25,8 @@ type Monitor struct {
 func (m *Monitor) WriteText(text string) error {
 	m.writing = true
 	defer func() { m.writing = false }()
-	if err := mygo.Clipboard.Write(transfer.TextData(text)); err != nil {
+	item := transfer.NewItem(transfer.Bytes(transfer.Text, []byte(text)), transfer.Bytes(writebackFormat, []byte{1}))
+	if err := mygo.Clipboard.Write(transfer.New(item)); err != nil {
 		return err
 	}
 	if err := mygo.Clipboard.Flush(); err != nil {
@@ -53,6 +57,9 @@ func (m *Monitor) Read() (core.Sample, bool, error) {
 		return s, false, err
 	}
 	formats := mygo.Clipboard.Formats()
+	if slices.Contains(formats, writebackFormat) {
+		return s, false, nil
+	}
 	var text []byte
 	switch {
 	case slices.Contains(formats, transfer.FileList), slices.Contains(formats, transfer.URIList):

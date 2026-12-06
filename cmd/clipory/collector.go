@@ -17,6 +17,7 @@ import (
 	"github.com/D-xuanmo/Clipory/internal/core"
 	"github.com/D-xuanmo/Clipory/internal/iconcache"
 	"github.com/D-xuanmo/Clipory/internal/store"
+	feedback "github.com/D-xuanmo/Clipory/internal/ui"
 	"github.com/egoist/mygo"
 )
 
@@ -81,7 +82,16 @@ func collect(dir string) error {
 			mygo.App.Quit()
 			return
 		}
-		menu := mygo.NewMenu([]*mygo.MenuItem{{Label: "退出 Clipory", Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }}})
+		var items []*mygo.MenuItem
+		if runtime.GOOS == "darwin" {
+			items = append(items, &mygo.MenuItem{Label: "辅助功能设置…", Click: func(*mygo.MenuItem, *mygo.Window) {
+				if err := feedback.OpenAccessibilitySettings(); err != nil {
+					log.Printf("open Accessibility settings: %v", err)
+				}
+			}})
+		}
+		items = append(items, &mygo.MenuItem{Label: "退出 Clipory", Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }})
+		menu := mygo.NewMenu(items)
 		tray.SetMenu(menu)
 		type entry struct {
 			sample core.Sample
