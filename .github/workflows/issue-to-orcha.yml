@@ -1,0 +1,42 @@
+name: Trigger OrchaAI for new issues
+
+on:
+  issues:
+    types: [opened]
+
+permissions: {}
+
+jobs:
+  trigger:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Start the issue workflow
+        env:
+          ORCHA_TRIGGER_URL: ${{ secrets.ORCHA_TRIGGER_URL }}
+          ORCHA_API_KEY: ${{ secrets.ORCHA_API_KEY }}
+          ORCHA_TEMPLATE: ${{ vars.ORCHA_TEMPLATE }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${ORCHA_TRIGGER_URL:?Missing ORCHA_TRIGGER_URL secret}"
+          : "${ORCHA_API_KEY:?Missing ORCHA_API_KEY secret}"
+          : "${ORCHA_TEMPLATE:?Missing ORCHA_TEMPLATE variable}"
+
+          jq --arg template "$ORCHA_TEMPLATE" '{
+            event: "github.issue.opened",
+            externalId: .issue.node_id,
+            payload: {
+              stateTemplate: $template,
+              title: .issue.title,
+              description: (.issue.body // ""),
+              repository: .repository.full_name,
+              issueNumber: .issue.number,
+              issueUrl: .issue.html_url
+            }
+          }' "$GITHUB_EVENT_PATH" |
+            curl --fail --silent --show-error --max-time 60 --proto '=https' \
+              --header "X-Api-Key: $ORCHA_API_KEY" --json @- "$ORCHA_TRIGGER_URL" |
+            jq -er 'if .success == true then
+              "OrchaAI task " + ((.data.taskId // .data.id // error("Missing task ID")) | tostring)
+            else error("OrchaAI rejected the trigger (code \(.code))") end'
