@@ -9,6 +9,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -147,5 +148,37 @@ func TestPNG(t *testing.T) {
 	}
 	if _, e = s.Capture(ctx, core.Sample{PNG: []byte("invalid")}, "", time.Now()); e == nil {
 		t.Fatal("invalid PNG silently accepted")
+	}
+}
+
+func TestLargePNG(t *testing.T) {
+	if runtime.GOOS == "linux" {
+		t.Skip("Linux has a probe only")
+	}
+	var original bytes.Buffer
+	if err := png.Encode(&original, image.NewGray(image.Rect(0, 0, 8192, 8000))); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	path, meta, err := saveImage(dir, original.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, err := os.ReadFile(filepath.Join(dir, path))
+	if err != nil || !bytes.Equal(payload, original.Bytes()) {
+		t.Fatal("large PNG was not preserved", err)
+	}
+	var m struct{ Thumbnail string }
+	if err = json.Unmarshal([]byte(meta), &m); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(filepath.Join(dir, m.Thumbnail))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	c, err := png.DecodeConfig(f)
+	if err != nil || c.Width != 232 || c.Height < 226 || c.Height > 227 {
+		t.Fatalf("large image thumbnail: %+v err=%v", c, err)
 	}
 }

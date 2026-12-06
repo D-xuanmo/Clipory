@@ -8,7 +8,7 @@
 - Windows 在消息窗口注册 AddClipboardFormatListener，接收 WM_CLIPBOARDUPDATE。读取 ExcludeClipboardContentFromMonitorProcessing 或 CanIncludeInClipboardHistory=0 时跳过。GetClipboardOwner → GetWindowThreadProcessId → QueryFullProcessImageName 用于取得来源应用；查询失败仍保存内容。
 - 读取前后检查同一系统变更序号。写回期间抑制回调，并记录写回后的序号。相同文本被其他应用再次复制时使用新的序号。Linux 提供实际 X11 剪贴板探针。
 - 优先处理本地文件列表、PNG/系统位图、颜色、HTTP(S) URL、代码、纯文本。文件列表保持原顺序。系统明确标注的敏感内容在请求载荷前被排除；`Sample.Secret` 另在入库边界拦截。未声明的普通文本按内容类型处理。
-- 空白和超过 10 MiB 的载荷不入库。PNG 原始字节存为 `blobs/<sha256>.png`，等比缩略图在 `blobs/thumbs/`，长边至多 232 像素。PNG 解码对超过 6400 万像素的图像返回明确错误，避免小压缩包耗尽内存。`meta_json` 保存相对缩略图路径、宽、高。已知应用图标按路径散列缓存为 32 像素 PNG。
+- 空白和超过 10 MiB 的载荷不入库。PNG 原始字节存为 `blobs/<sha256>.png`，等比缩略图在 `blobs/thumbs/`，长边至多 232 像素。超过 6400 万像素的 PNG 使用 macOS ImageIO 或 Windows GDI+ 生成缩略图，原始压缩数据仍遵循 10 MiB 采集上限。`meta_json` 保存相对缩略图路径、宽、高。已知应用图标按路径散列缓存为 32 像素 PNG。
 
 ## 去重、搜索和 Tab
 

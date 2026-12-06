@@ -114,3 +114,11 @@ build/clipory:           Mach-O 64-bit executable arm64
 build/clipory-mac-intel: Mach-O 64-bit executable x86_64
 build/clipory.exe:       PE32+ executable (console) x86-64, for MS Windows
 ```
+
+## M1 系统采集验收
+
+在独立桌面启动实际托盘可执行文件，另一个进程依次复制普通文本、相同文本、平台敏感文本与最后一条普通文本。调用同一可执行文件的 `-dump`、`-search` 核对磁盘数据库。Windows 首轮测试中写入方遇到 `Requested Clipboard operation did not succeed.`，将读取移出 WM_CLIPBOARDUPDATE 回调并处理短暂占用后，两端均通过。[macOS 日志](https://github.com/D-xuanmo/Clipory/actions/runs/47636248749/job/146039986385) · [Windows 日志](https://github.com/D-xuanmo/Clipory/actions/runs/47636248749/job/146039986346)
+
+```text
+PASS: OS change -> capture -> SQLite -> dump/search; duplicate count=2; concealed rows=0
+```
