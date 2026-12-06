@@ -15,7 +15,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"sync"
 	"time"
 
@@ -61,12 +60,7 @@ func (c *profileConnector) Connect(ctx context.Context) (driver.Conn, error) {
 	return raw, nil
 }
 func databaseURI(path, key string) string {
-	path = filepath.ToSlash(path)
-	if !strings.HasPrefix(path, "/") {
-		path = "/" + path
-	}
-	u := url.URL{Scheme: "file", Path: path}
-	q := u.Query()
+	q := url.Values{}
 	q.Set("_txlock", "immediate")
 	q.Add("_pragma", "busy_timeout(5000)")
 	q.Add("_pragma", "temp_store(memory)")
@@ -76,8 +70,9 @@ func databaseURI(path, key string) string {
 	} else {
 		q.Set("vfs", "os")
 	}
-	u.RawQuery = q.Encode()
-	return u.String()
+	// SQLite decodes the filename before passing it to the native filesystem.
+	// Escaping it as one value preserves drive letters and UNC prefixes on Windows.
+	return "file:" + url.PathEscape(path) + "?" + q.Encode()
 }
 
 // Open creates a plain database for isolated fixtures, or opens either existing format.
