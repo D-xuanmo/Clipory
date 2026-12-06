@@ -16,6 +16,7 @@ import (
 	"github.com/D-xuanmo/Clipory/internal/clipboard"
 	"github.com/D-xuanmo/Clipory/internal/core"
 	"github.com/D-xuanmo/Clipory/internal/iconcache"
+	"github.com/D-xuanmo/Clipory/internal/panel"
 	"github.com/D-xuanmo/Clipory/internal/store"
 	feedback "github.com/D-xuanmo/Clipory/internal/ui"
 	"github.com/egoist/mygo"
@@ -82,7 +83,21 @@ func collect(dir string) error {
 			mygo.App.Quit()
 			return
 		}
+		m := &clipboard.Monitor{}
+		picker, err := panel.New(db, dir, m, frontPID)
+		if err != nil {
+			startupErr = err
+			tray.Destroy()
+			mygo.App.Quit()
+			return
+		}
 		var items []*mygo.MenuItem
+		items = append(items, &mygo.MenuItem{Label: "打开剪忆", Click: func(*mygo.MenuItem, *mygo.Window) { picker.Show() }})
+		if err := picker.Register(); err != nil {
+			log.Printf("register panel shortcut: %v", err)
+			items = append(items, &mygo.MenuItem{Label: "快捷键不可用", Disabled: true})
+		}
+
 		if runtime.GOOS == "darwin" {
 			items = append(items, &mygo.MenuItem{Label: "辅助功能设置…", Click: func(*mygo.MenuItem, *mygo.Window) {
 				if err := feedback.OpenAccessibilitySettings(); err != nil {
@@ -103,12 +118,13 @@ func collect(dir string) error {
 		go func() {
 			defer close(done)
 			for e := range pending {
-				if _, err := db.Capture(context.Background(), e.sample, e.icon, e.at); err != nil {
+				if id, err := db.Capture(context.Background(), e.sample, e.icon, e.at); err != nil {
 					log.Printf("capture failed: %v", err)
+				} else if id != 0 {
+					picker.Captured()
 				}
 			}
 		}()
-		m := &clipboard.Monitor{}
 		stop, err := m.Watch(func(sample core.Sample) {
 			key, err := iconcache.ForApp(dir, sample.Source.Path)
 			if err != nil {
@@ -124,7 +140,7 @@ func collect(dir string) error {
 			mygo.App.Quit()
 			return
 		}
-		mygo.App.OnWillQuit(func(*mygo.QuitEvent) { stop(); close(pending); <-done; tray.Destroy() })
+		mygo.App.OnWillQuit(func(*mygo.QuitEvent) { picker.Shutdown(); stop(); close(pending); <-done; tray.Destroy() })
 		log.Print("Clipory clipboard monitor ready")
 	})
 	if err = mygo.App.Run(); err != nil {

@@ -1,8 +1,11 @@
 package clipboard
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 
 	"github.com/D-xuanmo/Clipory/internal/core"
@@ -23,10 +26,55 @@ type Monitor struct {
 // WriteText marks only this write's sequence. An external copy of the same
 // text has a different sequence and remains eligible for capture.
 func (m *Monitor) WriteText(text string) error {
+	return m.write(transfer.TextData(text))
+}
+
+func (m *Monitor) WriteClip(dir string, c core.Clip) error {
+	var data transfer.Data
+	switch c.Kind {
+	case "image":
+		if !filepath.IsLocal(c.Content) {
+			return errors.New("invalid image path")
+		}
+		png, err := os.ReadFile(filepath.Join(dir, c.Content))
+		if err != nil {
+			return err
+		}
+		data = transfer.New(transfer.NewItem(transfer.Bytes(transfer.PNG, png)))
+	case "files":
+		var files []string
+		if err := json.Unmarshal([]byte(c.Content), &files); err != nil {
+			return err
+		}
+		var err error
+		data, err = transfer.FileData(files...)
+		if err != nil {
+			return err
+		}
+	default:
+		return m.WriteText(c.Content)
+	}
+	return m.write(data)
+}
+
+func (m *Monitor) write(data transfer.Data) error {
 	m.writing = true
 	defer func() { m.writing = false }()
-	item := transfer.NewItem(transfer.Bytes(transfer.Text, []byte(text)), transfer.Bytes(writebackFormat, []byte{1}))
-	if err := mygo.Clipboard.Write(transfer.New(item)); err != nil {
+	items := data.Items()
+	if len(items) == 0 {
+		return errors.New("empty clipboard item")
+	}
+	first := items[0]
+	reps := []transfer.Representation{transfer.Bytes(writebackFormat, []byte{1})}
+	for _, format := range first.Formats() {
+		b, err := first.Read(format)
+		if err != nil {
+			return err
+		}
+		reps = append(reps, transfer.Bytes(format, b))
+	}
+	items[0] = transfer.NewItem(reps...)
+	if err := mygo.Clipboard.Write(transfer.New(items...)); err != nil {
 		return err
 	}
 	if err := mygo.Clipboard.Flush(); err != nil {

@@ -2,7 +2,7 @@
 // A separate regular AppKit process owns the fullscreen Space and text view.
 import AppKit
 
-guard CommandLine.arguments.count == 3, ["panel", "paste"].contains(CommandLine.arguments[2]) else {
+guard CommandLine.arguments.count == 3, ["panel", "paste", "double"].contains(CommandLine.arguments[2]) else {
     fputs("usage: receiver CLIPORY panel|paste\n", stderr)
     exit(2)
 }
@@ -45,7 +45,7 @@ final class Receiver: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func windowDidEnterFullScreen(_ notification: Notification) {
         guard NSApp.isActive, window.isKeyWindow else { finish("receiver did not become foreground"); return }
         print("receiver entered native fullscreen; pid=\(ProcessInfo.processInfo.processIdentifier)")
-        if mode == "paste" {
+        if mode != "panel" {
             // Keep all representations in memory and restore only while our
             // marker is current. Never log user clipboard contents.
             preserveClipboard = true
@@ -63,21 +63,61 @@ final class Receiver: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
         }
         child.executableURL = binary
-        child.arguments = ["-spike",mode,"-target-pid",String(ProcessInfo.processInfo.processIdentifier),"-marker",marker]
+        child.arguments = ["-spike",mode == "panel" ? mode : "paste","-target-pid",String(ProcessInfo.processInfo.processIdentifier),"-marker",marker]
+        if mode != "panel" {
+            let output = Pipe()
+            child.standardOutput = output
+            DispatchQueue.global().async {
+                let handle = output.fileHandleForReading
+                var lines = Data()
+                while true {
+                    let data = handle.availableData
+                    if data.isEmpty { break }
+                    lines.append(data)
+                    if let line = String(data: lines, encoding: .utf8), line.contains("M2 ready:") {
+                        print(line.trimmingCharacters(in: .whitespacesAndNewlines))
+                        DispatchQueue.main.async { self.drivePanel() }
+                        break
+                    }
+                }
+            }
+        }
         child.terminationHandler = { process in
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
                 guard process.terminationStatus == 0 else {
-                    if mode == "paste" {
+                    if mode != "panel" {
                         print("manual paste marker available=\(NSPasteboard.general.string(forType: .string) == self.marker)")
                     }
                     self.finish("probe exited \(process.terminationStatus)")
                     return
                 }
-                if mode == "paste", self.editor.string != self.marker { self.finish("receiver text mismatch: length=\(self.editor.string.count), editorFocused=\(self.window.firstResponder === self.editor), clipboardMatches=\(NSPasteboard.general.string(forType: .string) == self.marker)"); return }
+                if mode != "panel", self.editor.string != self.marker { self.finish("receiver text mismatch: length=\(self.editor.string.count), editorFocused=\(self.window.firstResponder === self.editor), clipboardMatches=\(NSPasteboard.general.string(forType: .string) == self.marker)"); return }
                 self.finish(nil)
             }
         }
         do { try child.run() } catch { finish(error.localizedDescription) }
+    }
+    func drivePanel() {
+        guard NSApp.isActive, child.isRunning else { finish("receiver lost activation"); return }
+        guard CGPreflightPostEventAccess() else { finish("CGPreflightPostEventAccess() == false"); return }
+        if mode == "paste" {
+            for down in [true, false] {
+                CGEvent(keyboardEventSource: nil, virtualKey: 36, keyDown: down)?.post(tap: .cghidEventTap)
+            }
+            return
+        }
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        guard let entry = list.first(where: { ($0[kCGWindowOwnerPID as String] as? Int32) == child.processIdentifier }),
+              let bounds = entry[kCGWindowBounds as String] as? [String: CGFloat],
+              let x = bounds["X"], let y = bounds["Y"] else { finish("cannot locate visible Clipory window"); return }
+        for click in 1...2 {
+            for type: CGEventType in [.leftMouseDown, .leftMouseUp] {
+                let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: CGPoint(x: x+115, y: y+145), mouseButton: .left)
+                event?.setIntegerValueField(.mouseEventClickState, value: Int64(click))
+                event?.post(tap: .cghidEventTap)
+                Thread.sleep(forTimeInterval: 0.035)
+            }
+        }
     }
     func finish(_ failure: String?) {
         guard !finished else { return }
@@ -89,7 +129,7 @@ final class Receiver: NSObject, NSApplicationDelegate, NSWindowDelegate {
             if !saved.isEmpty && !NSPasteboard.general.writeObjects(saved) { error = "failed to restore clipboard" }
         }
         if let error { fputs(error + "\n", stderr) }
-        else { print(mode == "paste" ? "PASS: receiver text matched marker" : "PASS: fullscreen panel") }
+        else { print(mode != "panel" ? "PASS: receiver text matched marker" : "PASS: fullscreen panel") }
         exit(error == nil ? 0 : 1)
     }
 }

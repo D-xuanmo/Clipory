@@ -53,3 +53,19 @@ var Light = Palette{
 	Border: "#E1E5EC", BorderStrong: "#CBD2DC", Text: "#141821", Text2: "#5A6472", Text3: "#8A93A0",
 	Accent: "#2F6BFF", AccentSoft: "rgba(47,107,255,.10)", AccentText: "#1E4FD6", Pin: "#C98A12", Danger: "#D93A3A", OK: "#12A150",
 }
+
+const (
+	GripWidth           = 44
+	GripHeight          = 4
+	GripArea            = 16
+	SearchMaxWidth      = 420
+	SearchWidthFraction = .46
+	SourceIconSize      = 16
+	FocusHalo           = 3
+	HoverLift           = 2
+	SelectionBorder     = 2
+	PreviewWidth        = 680
+	PreviewBodyHeight   = 340
+	CardLines           = 5
+	AccentBorderOpacity = .4
+)

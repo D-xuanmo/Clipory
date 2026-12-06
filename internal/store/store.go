@@ -139,15 +139,9 @@ func (s *Store) Search(ctx context.Context, tab int64, query string, limit int) 
 		q += "JOIN tab_items ti ON c.id=ti.clip_id AND ti.tab_id=? "
 		args = append(args, tab)
 	}
-	q += "WHERE c.deleted_at IS NULL AND c.is_secret=0 "
-	switch {
-	case len([]rune(query)) >= 3:
-		q += "AND c.id IN (SELECT rowid FROM clips_fts WHERE clips_fts MATCH ?) "
-		args = append(args, `"`+strings.ReplaceAll(query, `"`, `""`)+`"`)
-	case query != "":
-		q += "AND instr(lower(c.content),lower(?))>0 "
-		args = append(args, query)
-	}
+	predicate, values := match(query)
+	q += predicate
+	args = append(args, values...)
 	q += "ORDER BY c.last_used_at DESC,c.id DESC LIMIT ?"
 	rows, err := s.db.QueryContext(ctx, q, append(args, limit)...)
 	if err != nil {
@@ -193,4 +187,18 @@ func (s *Store) Setting(ctx context.Context, key string) (string, error) {
 func (s *Store) SetSetting(ctx context.Context, key, value string) error {
 	_, err := s.db.ExecContext(ctx, "INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", key, value)
 	return err
+}
+
+func match(query string) (string, []any) {
+	var args []any
+	q := "WHERE c.deleted_at IS NULL AND c.is_secret=0 "
+	switch {
+	case len([]rune(query)) >= 3:
+		q += "AND c.id IN (SELECT rowid FROM clips_fts WHERE clips_fts MATCH ?) "
+		args = append(args, `"`+strings.ReplaceAll(query, `"`, `""`)+`"`)
+	case query != "":
+		q += "AND instr(lower(c.content),lower(?))>0 "
+		args = append(args, query)
+	}
+	return q, args
 }

@@ -46,9 +46,18 @@ jobs:
           ./build/clipory -spike clipboard
           swiftc docs/probes/receiver.swift -o build/receiver
           build/receiver build/clipory panel
+          swiftc docs/probes/fullscreen-safari.swift -o build/fullscreen-safari
+          build/fullscreen-safari build/clipory
+      - name: macOS panel resize, restart, Escape and blur
+        if: runner.os == 'macOS' && matrix.arch == 'arm64'
+        run: |
+          swiftc docs/probes/panel-lifecycle.swift -o build/panel-lifecycle
+          build/panel-lifecycle build/clipory
       - name: macOS paste receipt
         if: runner.os == 'macOS' && matrix.arch == 'arm64'
-        run: build/receiver build/clipory paste
+        run: |
+          build/receiver build/clipory paste
+          build/receiver build/clipory double
       - name: Windows clipboard and paste receipt
         if: runner.os == 'Windows'
         shell: powershell
@@ -56,6 +65,7 @@ jobs:
           .\build\clipory.exe -spike clipboard
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           .\docs\probes\receiver.ps1 -Clipory (Resolve-Path .\build\clipory.exe)
+          .\docs\probes\receiver.ps1 -Clipory (Resolve-Path .\build\clipory.exe) -DoubleClick
 
       - name: macOS collector end to end
         if: runner.os == 'macOS' && matrix.arch == 'arm64'

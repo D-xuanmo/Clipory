@@ -1,0 +1,110 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"github.com/D-xuanmo/Clipory/internal/core"
+)
+
+const HistoryTab int64 = 1
+const FavoriteTab int64 = 2
+
+type Tab struct {
+	ID   int64
+	Name string
+}
+type Card struct {
+	ID, LastUsed                      int64
+	Kind, Excerpt, App, IconKey, Meta string
+	Tabs                              map[int64]bool
+}
+type PanelHistory struct {
+	Tabs  []Tab
+	Cards map[int64][]*Card
+}
+
+// PanelHistory loads excerpts once. Memberships, counts and the strip all
+// describe the same SQLite snapshot; full clipboard payloads stay on disk.
+func (s *Store) PanelHistory(ctx context.Context, query string) (PanelHistory, error) {
+	h := PanelHistory{Cards: make(map[int64][]*Card)}
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return h, err
+	}
+	defer tx.Rollback()
+	rows, err := tx.QueryContext(ctx, "SELECT id,name FROM tabs ORDER BY position,id")
+	if err != nil {
+		return h, err
+	}
+	for rows.Next() {
+		var t Tab
+		if err = rows.Scan(&t.ID, &t.Name); err != nil {
+			rows.Close()
+			return h, err
+		}
+		h.Tabs = append(h.Tabs, t)
+	}
+	if err = rows.Close(); err != nil {
+		return h, err
+	}
+	if err = rows.Err(); err != nil {
+		return h, err
+	}
+	predicate, args := match(query)
+	rows, err = tx.QueryContext(ctx, `SELECT c.id,c.last_used_at,c.kind,substr(c.content,1,512),coalesce(c.source_app,''),coalesce(c.icon_key,''),coalesce(c.meta_json,'')
+ FROM clips c `+predicate+" ORDER BY c.last_used_at DESC,c.id DESC", args...)
+	if err != nil {
+		return h, err
+	}
+	byID := make(map[int64]*Card)
+	for rows.Next() {
+		c := new(Card)
+		if err = rows.Scan(&c.ID, &c.LastUsed, &c.Kind, &c.Excerpt, &c.App, &c.IconKey, &c.Meta); err != nil {
+			rows.Close()
+			return h, err
+		}
+		h.Cards[HistoryTab] = append(h.Cards[HistoryTab], c)
+		byID[c.ID] = c
+	}
+	if err = rows.Close(); err != nil {
+		return h, err
+	}
+	if err = rows.Err(); err != nil {
+		return h, err
+	}
+	rows, err = tx.QueryContext(ctx, "SELECT tab_id,clip_id FROM tab_items")
+	if err != nil {
+		return h, err
+	}
+	for rows.Next() {
+		var tab, id int64
+		if err = rows.Scan(&tab, &id); err != nil {
+			rows.Close()
+			return h, err
+		}
+		if c := byID[id]; c != nil {
+			if c.Tabs == nil {
+				c.Tabs = map[int64]bool{}
+			}
+			c.Tabs[tab] = true
+		}
+	}
+	if err = rows.Close(); err != nil {
+		return h, err
+	}
+	if err = rows.Err(); err != nil {
+		return h, err
+	}
+	for _, c := range h.Cards[HistoryTab] {
+		for tab := range c.Tabs {
+			h.Cards[tab] = append(h.Cards[tab], c)
+		}
+	}
+	return h, tx.Commit()
+}
+
+func (s *Store) Clip(ctx context.Context, id int64) (core.Clip, error) {
+	var c core.Clip
+	err := s.db.QueryRowContext(ctx, "SELECT "+columns+" FROM clips c WHERE id=? AND deleted_at IS NULL AND is_secret=0", id).Scan(&c.ID, &c.Content, &c.Kind, &c.Hash, &c.Bytes, &c.SourceApp, &c.BundleID, &c.IconKey, &c.Meta, &c.Secret, &c.CreatedAt, &c.LastUsedAt, &c.UseCount)
+	return c, err
+}

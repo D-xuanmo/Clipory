@@ -2,19 +2,25 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/D-xuanmo/Clipory/internal/core"
+	"github.com/D-xuanmo/Clipory/internal/iconcache"
+	"github.com/D-xuanmo/Clipory/internal/panel"
+	"github.com/D-xuanmo/Clipory/internal/store"
+	"image/png"
 	"os"
+	"path/filepath"
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/D-xuanmo/Clipory/internal/clipboard"
 	"github.com/D-xuanmo/Clipory/internal/pastekey"
 	"github.com/D-xuanmo/Clipory/internal/platform"
-	feedback "github.com/D-xuanmo/Clipory/internal/ui"
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
 )
 
 func main() {
@@ -91,57 +97,107 @@ func run(mode string, pid int, marker string) error {
 }
 
 func panelProbe(mode string, pid int, marker string) error {
-	panel := mygo.NewWindow(mygo.WindowOptions{Title: "Clipory M0", Width: 280, Height: 88, Panel: true, Hidden: true,
-		Content: ui.View(func(c *ui.Context) { ui.Text(c, "Clipory M0") })})
-	defer panel.Destroy()
-	checkFocus := func() error {
-		var actual int
-		mygo.RunOnMain(func() { actual = frontPID() })
-		if actual != pid {
-			return fmt.Errorf("foreground pid=%d; expected receiver pid=%d", actual, pid)
-		}
-		return nil
-	}
-	if err := checkFocus(); err != nil {
+	dir, err := os.MkdirTemp("", "clipory-receiver-*")
+	if err != nil {
 		return err
 	}
-	if runtime.GOOS == "windows" {
-		panel.ShowInactive()
-	} else {
-		panel.Show()
+	defer os.RemoveAll(dir)
+	db, err := store.Open(dir)
+	if err != nil {
+		return err
 	}
+	defer db.Close()
+	if mode == "panel" && runtime.GOOS == "darwin" {
+		for _, path := range []string{"/Applications/Safari.app", "/System/Applications/TextEdit.app", "/System/Library/CoreServices/Finder.app"} {
+			if _, err = os.Stat(path); err != nil {
+				return err
+			}
+			var key string
+			mygo.RunOnMain(func() { key, err = iconcache.ForApp(dir, path) })
+			if err != nil {
+				return err
+			}
+			f, err := os.Open(filepath.Join(dir, "icons", key))
+			if err != nil {
+				return err
+			}
+			cfg, err := png.DecodeConfig(f)
+			f.Close()
+			if err != nil {
+				return err
+			}
+			if cfg.Width != 32 || cfg.Height != 32 {
+				return fmt.Errorf("system icon size: %dx%d", cfg.Width, cfg.Height)
+			}
+			app := strings.TrimSuffix(filepath.Base(path), ".app")
+			if _, err = db.Capture(context.Background(), core.Sample{Text: app + " 窗口验证", Source: core.Source{App: app}}, key, time.Now()); err != nil {
+				return err
+			}
+			fmt.Printf("system icon: %s %dx%d PNG\n", app, cfg.Width, cfg.Height)
+		}
+	}
+	if marker == "" {
+		marker = "剪忆面板验收"
+	}
+	_, err = db.Capture(context.Background(), core.Sample{Text: marker, Source: core.Source{App: "Clipory receiver"}}, "", time.Now())
+	if err != nil {
+		return err
+	}
+	var picker *panel.Panel
+	var display mygo.Rectangle
+	mygo.RunOnMain(func() {
+		if got := frontPID(); got != pid {
+			err = fmt.Errorf("foreground pid=%d, expected %d", got, pid)
+			return
+		}
+		display = mygo.Screen.DisplayNearestPoint(mygo.Screen.CursorScreenPoint()).Bounds
+		picker, err = panel.New(db, dir, &clipboard.Monitor{}, frontPID)
+		if err == nil {
+			picker.Show()
+		}
+	})
+	if err != nil {
+		return err
+	}
+	defer picker.Window.Destroy()
+	for i := 0; i < 12; i++ {
+		time.Sleep(50 * time.Millisecond)
+		if runtime.GOOS == "darwin" {
+			var actual int
+			mygo.RunOnMain(func() { actual = frontPID() })
+			if actual != pid {
+				return fmt.Errorf("foreground pid=%d, expected %d", actual, pid)
+			}
+		}
+	}
+	b := picker.Window.Bounds()
+	var visible bool
+	mygo.RunOnMain(func() { visible = visibleOnDesktop(picker.Window) })
+	if !visible || b.Width != display.Width || b.X != display.X || b.Y+b.Height != display.Y+display.Height || b.Height != 300 {
+		return fmt.Errorf("panel visible=%t frame=%+v display=%+v", visible, b, display)
+	}
+	fmt.Printf("M2 ready: frame=%+v display=%+v target=%d\n", b, display, pid)
 	if mode == "panel" {
-		// AppKit activation and Space transitions finish asynchronously.
-		for i := 0; i < 10; i++ {
-			time.Sleep(50 * time.Millisecond)
-			if err := checkFocus(); err != nil {
+		if out := os.Getenv("CLIPORY_PROBE_SCREENSHOT"); out != "" {
+			data, err := picker.Window.CapturePage()
+			if err != nil {
+				return err
+			}
+			if err = os.WriteFile(out, data, 0600); err != nil {
 				return err
 			}
 		}
-		var visible bool
-		mygo.RunOnMain(func() { visible = visibleOnDesktop(panel) })
-		if !visible {
-			return errors.New("panel missing from active desktop")
-		}
-		fmt.Printf("panel visible on active desktop; foreground receiver pid=%d stayed active\n", pid)
 		return nil
 	}
-	m := &clipboard.Monitor{}
-	var writeErr error
-	mygo.RunOnMain(func() { writeErr = m.WriteText(marker) })
-	if writeErr != nil {
-		return writeErr
+	// The independent receiver now sends Enter or a double click to this
+	// window. Only the receiver can verify delivery into its own text field.
+	deadline := time.Now().Add(8 * time.Second)
+	for picker.Window.IsVisible() && time.Now().Before(deadline) {
+		time.Sleep(25 * time.Millisecond)
 	}
-	panel.Hide()
-	time.Sleep(60 * time.Millisecond)
-	err := checkFocus()
-	if err == nil {
-		err = pastekey.Post()
+	if picker.Window.IsVisible() {
+		return errors.New("panel did not close after receiver input")
 	}
-	if err != nil {
-		feedback.ShowPasteFallback(errors.Is(err, pastekey.ErrAccessibility))
-		return fmt.Errorf("%s: %w", feedback.CopiedFallback, err)
-	}
-	fmt.Println("key events posted; receiver must confirm text")
-	return nil
+	time.Sleep(400 * time.Millisecond)
+	return pastekey.CheckAccess()
 }

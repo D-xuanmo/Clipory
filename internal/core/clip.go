@@ -41,9 +41,11 @@ type Clip struct {
 var colorValue = regexp.MustCompile(`(?i)^(?:#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})|(?:rgba?|hsla?)\(\s*[-+.%\d, /]+\s*\))$`)
 var codeLine = regexp.MustCompile(`(?m)^(?:[ \t]*(?:func|package|def|class|import|from|const|let|var|function|SELECT|INSERT|public|return)\s+\S|[ \t]*(?:if|for|while)\s*\(|(?:\t| {4,})\S)|[{};]\s*(?:\n|$)`)
 
+func IsColor(value string) bool { return colorValue.MatchString(strings.TrimSpace(value)) }
+
 func textKind(raw string) string {
 	s := strings.TrimSpace(raw)
-	if colorValue.MatchString(s) {
+	if IsColor(s) {
 		return "color"
 	}
 	if u, err := url.ParseRequestURI(s); err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Hostname() != "" && !strings.ContainsAny(s, " \t\r\n") {
