@@ -17,9 +17,20 @@ func Defaults() map[string]string {
 	return map[string]string{
 		"appearance.theme":        ui.DefaultTheme,
 		"appearance.panel_height": strconv.Itoa(ui.PanelHeight),
-		"general.hide_on_blur":    "true",
+		"appearance.card_width":   strconv.Itoa(ui.CardWidth),
+		"appearance.show_source":  "true",
+		"appearance.vibrancy":     "true",
+		"general.enter_action":    "paste",
+		"general.position":        "bottom",
 		"hotkey.toggle":           shortcut,
 		"ignore.passwords":        "true",
 		"ignore.max_bytes":        strconv.Itoa(core.MaxBytes),
+		"history.limit":           "10000",
+		"history.days":            "30",
+		"history.attachments":     "true",
+		"history.cleared_at":      "0",
+		"privacy.paused":          "false",
+		"privacy.ignored_apps":    "",
+		"onboarding.seen":         "false",
 	}
 }

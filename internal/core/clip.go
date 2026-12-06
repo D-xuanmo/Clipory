@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"net/url"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -13,6 +14,37 @@ import (
 
 const MaxBytes = 10 << 20
 const DedupWindow = 5 * time.Second
+
+// CapturePolicy applies both before opening clipboard payloads and at persistence,
+// where an event queued before a privacy preference change is checked again.
+type CapturePolicy struct {
+	Paused          bool
+	IgnoredApps     []string
+	SaveAttachments bool
+	MaxBytes        int
+}
+
+func DefaultCapturePolicy() CapturePolicy {
+	return CapturePolicy{MaxBytes: MaxBytes, SaveAttachments: true}
+}
+
+func (p CapturePolicy) AllowsSource(s Source) bool {
+	if p.Paused {
+		return false
+	}
+	if len(p.IgnoredApps) == 0 {
+		return true
+	}
+	if s.App == "" && s.BundleID == "" && s.Path == "" {
+		return false
+	}
+	for _, entry := range p.IgnoredApps {
+		if strings.EqualFold(entry, s.App) || strings.EqualFold(entry, s.BundleID) || strings.EqualFold(entry, s.Path) || (s.Path != "" && strings.EqualFold(entry, filepath.Base(s.Path))) {
+			return false
+		}
+	}
+	return true
+}
 
 type Source struct{ App, BundleID, Path string }
 type Sample struct {
@@ -60,7 +92,11 @@ func textKind(raw string) string {
 // Prepare keeps the original payload; textual identity ignores surrounding
 // whitespace and line-ending differences. File order remains significant.
 func Prepare(s Sample) (Clip, bool) {
-	if s.Secret {
+	return DefaultCapturePolicy().Prepare(s)
+}
+
+func (p CapturePolicy) Prepare(s Sample) (Clip, bool) {
+	if s.Secret || !p.AllowsSource(s.Source) || (!p.SaveAttachments && (len(s.Files) != 0 || len(s.PNG) != 0)) {
 		return Clip{}, false
 	}
 	c := Clip{SourceApp: s.Source.App, BundleID: s.Source.BundleID}
@@ -72,7 +108,7 @@ func Prepare(s Sample) (Clip, bool) {
 	case len(s.PNG) > 0:
 		c.Kind, c.Bytes, normalized = "image", len(s.PNG), s.PNG
 	default:
-		if len(s.Text) > MaxBytes {
+		if len(s.Text) > p.MaxBytes {
 			return Clip{}, false
 		}
 		t := strings.TrimSpace(strings.ReplaceAll(s.Text, "\r\n", "\n"))
@@ -81,7 +117,7 @@ func Prepare(s Sample) (Clip, bool) {
 		}
 		c.Kind, c.Content, c.Bytes, normalized = textKind(s.Text), s.Text, len(s.Text), []byte(t)
 	}
-	if c.Bytes > MaxBytes {
+	if c.Bytes > p.MaxBytes {
 		return Clip{}, false
 	}
 	h := sha256.New()

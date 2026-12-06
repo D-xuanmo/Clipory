@@ -10,8 +10,9 @@ const HistoryTab int64 = 1
 const FavoriteTab int64 = 2
 
 type Tab struct {
-	ID   int64
-	Name string
+	ID    int64
+	Name  string
+	Count int
 }
 type Card struct {
 	ID, LastUsed                      int64
@@ -32,13 +33,17 @@ func (s *Store) PanelHistory(ctx context.Context, query string) (PanelHistory, e
 		return h, err
 	}
 	defer tx.Rollback()
-	rows, err := tx.QueryContext(ctx, "SELECT id,name FROM tabs ORDER BY position,id")
+	rows, err := tx.QueryContext(ctx, `SELECT t.id,t.name,
+ CASE WHEN t.id=? THEN (SELECT count(*) FROM clips WHERE deleted_at IS NULL AND is_secret=0)
+ ELSE (SELECT count(*) FROM tab_items i JOIN clips c ON c.id=i.clip_id
+ WHERE i.tab_id=t.id AND c.deleted_at IS NULL AND c.is_secret=0) END
+ FROM tabs t ORDER BY t.position,t.id`, HistoryTab)
 	if err != nil {
 		return h, err
 	}
 	for rows.Next() {
 		var t Tab
-		if err = rows.Scan(&t.ID, &t.Name); err != nil {
+		if err = rows.Scan(&t.ID, &t.Name, &t.Count); err != nil {
 			rows.Close()
 			return h, err
 		}
@@ -52,7 +57,8 @@ func (s *Store) PanelHistory(ctx context.Context, query string) (PanelHistory, e
 	}
 	predicate, args := match(query)
 	rows, err = tx.QueryContext(ctx, `SELECT c.id,c.last_used_at,c.kind,substr(c.content,1,512),coalesce(c.source_app,''),coalesce(c.icon_key,''),coalesce(c.meta_json,'')
- FROM clips c `+predicate+" ORDER BY c.last_used_at DESC,c.id DESC", args...)
+ FROM clips c LEFT JOIN tab_items fav ON fav.clip_id=c.id AND fav.tab_id=? `+predicate+
+		" ORDER BY (fav.clip_id IS NOT NULL) DESC,c.last_used_at DESC,c.id DESC", append([]any{FavoriteTab}, args...)...)
 	if err != nil {
 		return h, err
 	}

@@ -8,6 +8,33 @@ import (
 	"time"
 )
 
+type TabCount struct {
+	Tab
+	Count int
+}
+
+// TabCounts reads only metadata even when the history contains large payloads.
+func (s *Store) TabCounts(ctx context.Context) ([]TabCount, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT t.id,t.name,CASE WHEN t.id=1 THEN
+		(SELECT count(*) FROM clips WHERE deleted_at IS NULL AND is_secret=0)
+		ELSE (SELECT count(*) FROM tab_items ti JOIN clips c ON c.id=ti.clip_id
+		        WHERE ti.tab_id=t.id AND c.deleted_at IS NULL AND c.is_secret=0) END
+		FROM tabs t ORDER BY t.position,t.id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var result []TabCount
+	for rows.Next() {
+		var t TabCount
+		if err := rows.Scan(&t.ID, &t.Name, &t.Count); err != nil {
+			return nil, err
+		}
+		result = append(result, t)
+	}
+	return result, rows.Err()
+}
+
 func (s *Store) CreateTab(ctx context.Context, name string) (int64, error) {
 	return s.saveTabName(ctx, 0, name)
 }

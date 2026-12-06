@@ -18,6 +18,7 @@ const writebackFormat transfer.Format = "application/vnd.clipory.writeback"
 
 // Monitor tracks the native change sequence. All methods run on the UI thread.
 type Monitor struct {
+	Policy  func() (core.CapturePolicy, error)
 	own     uint64
 	hasOwn  bool
 	writing bool
@@ -92,6 +93,14 @@ func (m *Monitor) Read() (core.Sample, bool, error) {
 	if m.writing {
 		return s, false, nil
 	}
+	policy := core.DefaultCapturePolicy()
+	if m.Policy != nil {
+		var err error
+		policy, err = m.Policy()
+		if err != nil || policy.Paused {
+			return s, false, err
+		}
+	}
 	before, err := sequence()
 	if err != nil {
 		return s, false, err
@@ -106,6 +115,13 @@ func (m *Monitor) Read() (core.Sample, bool, error) {
 	}
 	formats := mygo.Clipboard.Formats()
 	if slices.Contains(formats, writebackFormat) {
+		return s, false, nil
+	}
+	s.Source = source()
+	if !policy.AllowsSource(s.Source) {
+		return s, false, nil
+	}
+	if !policy.SaveAttachments && (slices.Contains(formats, transfer.FileList) || slices.Contains(formats, transfer.PNG)) {
 		return s, false, nil
 	}
 	var text []byte
@@ -134,7 +150,9 @@ func (m *Monitor) Read() (core.Sample, bool, error) {
 	if err != nil {
 		return s, false, err
 	}
-	s.Source = source()
+	if !policy.SaveAttachments && len(s.Files) > 0 {
+		return s, false, nil
+	}
 	after, err := sequence()
 	if err != nil {
 		return s, false, err

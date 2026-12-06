@@ -7,54 +7,17 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
-	"net/url"
-	"os"
-	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
 	"github.com/D-xuanmo/Clipory/internal/core"
 	"github.com/D-xuanmo/Clipory/internal/settings"
-	_ "modernc.org/sqlite"
 )
 
 //go:embed schema.sql
 var schema string
 
-type Store struct {
-	db  *sql.DB
-	dir string
-}
-
-func Open(dir string) (*Store, error) {
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return nil, err
-	}
-	path, err := filepath.Abs(filepath.Join(dir, "clipory.db"))
-	if err != nil {
-		return nil, err
-	}
-	path = filepath.ToSlash(path)
-	if !strings.HasPrefix(path, "/") {
-		path = "/" + path
-	}
-	u := url.URL{Scheme: "file", Path: path}
-	db, err := sql.Open("sqlite", u.String()+"?_pragma=busy_timeout(5000)&_txlock=immediate")
-	if err != nil {
-		return nil, err
-	}
-	db.SetMaxOpenConns(1)
-	s := &Store{db: db, dir: dir}
-	if _, err = db.Exec("PRAGMA journal_mode=WAL"); err == nil {
-		err = s.migrate()
-	}
-	if err != nil {
-		db.Close()
-		return nil, err
-	}
-	return s, nil
-}
-func (s *Store) Close() error { return s.db.Close() }
 func (s *Store) migrate() error {
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -73,11 +36,6 @@ func (s *Store) migrate() error {
 		if _, err = tx.Exec("INSERT INTO tabs(id,name,builtin,position,created_at) VALUES(1,'剪切板',1,0,?),(2,'收藏',1,1,?)", time.Now().UnixMilli(), time.Now().UnixMilli()); err != nil {
 			return err
 		}
-		for k, v := range settings.Defaults() {
-			if _, err = tx.Exec("INSERT INTO settings(key,value) VALUES(?,?)", k, v); err != nil {
-				return err
-			}
-		}
 		if _, err = tx.Exec("PRAGMA user_version=1"); err != nil {
 			return err
 		}
@@ -85,22 +43,56 @@ func (s *Store) migrate() error {
 	default:
 		return fmt.Errorf("unsupported database version %d", version)
 	}
+	defaults := settings.Defaults()
+	if version == 1 {
+		// Older profiles collected without retention limits. Do not silently
+		// remove their history the first time they open the new version.
+		defaults["history.days"], defaults["history.limit"] = "0", "0"
+		if runtime.GOOS == "darwin" {
+			_, err = tx.Exec(`UPDATE settings SET value=? WHERE key='hotkey.toggle' AND value='Alt+Command+V'
+				AND NOT EXISTS (SELECT 1 FROM settings WHERE key='history.limit')`, defaults["hotkey.toggle"])
+			if err != nil {
+				return err
+			}
+		}
+	}
+	for key, value := range defaults {
+		if _, err = tx.Exec("INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)", key, value); err != nil {
+			return err
+		}
+	}
+	if _, err = tx.Exec(`CREATE INDEX IF NOT EXISTS idx_clips_live_used ON clips(last_used_at,id) WHERE deleted_at IS NULL`); err != nil {
+		return err
+	}
+	// Retention physically deletes old rows. Keep IDs stable even if the last
+	// clip is removed while a preview or a second process still holds its ID.
+	if _, err = tx.Exec(`INSERT OR IGNORE INTO settings(key,value)
+		SELECT 'history.last_id',coalesce(max(id),0) FROM clips`); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 
 // Capture serializes hash lookup and increment/insert in an immediate
 // transaction so separate connections cannot both insert the first sample.
 func (s *Store) Capture(ctx context.Context, sample core.Sample, iconKey string, at time.Time) (int64, error) {
-	c, ok := core.Prepare(sample)
-	if !ok {
-		return 0, nil
-	}
 	t := at.UnixMilli()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
 	}
 	defer tx.Rollback()
+	policy, err := loadPolicy(ctx, tx)
+	if err != nil {
+		return 0, err
+	}
+	if at.UnixNano() <= policy.clearedAt && policy.clearedAt != 0 {
+		return 0, nil
+	}
+	c, ok := policy.Prepare(sample)
+	if !ok {
+		return 0, nil
+	}
 	var id int64
 	err = tx.QueryRowContext(ctx, `SELECT id FROM clips WHERE content_hash=? AND deleted_at IS NULL AND last_used_at BETWEEN ? AND ? ORDER BY last_used_at DESC,id DESC LIMIT 1`, c.Hash, t-core.DedupWindow.Milliseconds(), t).Scan(&id)
 	switch {
@@ -113,17 +105,35 @@ func (s *Store) Capture(ctx context.Context, sample core.Sample, iconKey string,
 				return 0, err
 			}
 		}
-		var r sql.Result
-		r, err = tx.ExecContext(ctx, `INSERT INTO clips(content,kind,content_hash,byte_size,source_app,source_bundle_id,icon_key,meta_json,created_at,last_used_at) VALUES(?,?,?,?,?,?,?,?,?,?)`, c.Content, c.Kind, c.Hash, c.Bytes, c.SourceApp, c.BundleID, iconKey, c.Meta, t, t)
-		if err == nil {
-			id, err = r.LastInsertId()
+		err = tx.QueryRowContext(ctx, `UPDATE settings SET value=1+max(CAST(value AS INTEGER),
+			(SELECT coalesce(max(id),0) FROM clips)) WHERE key='history.last_id' RETURNING value`).Scan(&id)
+		if err != nil {
+			return 0, err
 		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO clips(id,content,kind,content_hash,byte_size,source_app,source_bundle_id,icon_key,meta_json,created_at,last_used_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)`, id, c.Content, c.Kind, c.Hash, c.Bytes, c.SourceApp, c.BundleID, iconKey, c.Meta, t, t)
 	}
 	if err != nil {
 		return 0, err
 	}
+	removed, err := prune(ctx, tx, policy, at)
+	if err != nil {
+		return 0, err
+	}
+	if removed {
+		// A full history of protected favorites may evict the new record itself.
+		var retained bool
+		if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM clips WHERE id=?)", id).Scan(&retained); err != nil {
+			return 0, err
+		}
+		if !retained {
+			id = 0
+		}
+	}
 	if err = tx.Commit(); err != nil {
 		return 0, err
+	}
+	if removed {
+		return id, s.cleanBlobs(ctx)
 	}
 	return id, nil
 }
@@ -185,8 +195,35 @@ func (s *Store) Setting(ctx context.Context, key string) (string, error) {
 	return value, err
 }
 func (s *Store) SetSetting(ctx context.Context, key, value string) error {
-	_, err := s.db.ExecContext(ctx, "INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", key, value)
-	return err
+	if err := validatePolicySetting(key, value); err != nil {
+		return err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.ExecContext(ctx, "INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", key, value); err != nil {
+		return err
+	}
+	var removed bool
+	if key == "history.days" || key == "history.limit" {
+		policy, err := loadPolicy(ctx, tx)
+		if err != nil {
+			return err
+		}
+		removed, err = prune(ctx, tx, policy, time.Now())
+		if err != nil {
+			return err
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	if removed {
+		return s.cleanBlobs(ctx)
+	}
+	return nil
 }
 
 func match(query string) (string, []any) {
@@ -194,11 +231,11 @@ func match(query string) (string, []any) {
 	q := "WHERE c.deleted_at IS NULL AND c.is_secret=0 "
 	switch {
 	case len([]rune(query)) >= 3:
-		q += "AND c.id IN (SELECT rowid FROM clips_fts WHERE clips_fts MATCH ?) "
-		args = append(args, `"`+strings.ReplaceAll(query, `"`, `""`)+`"`)
+		q += "AND (c.id IN (SELECT rowid FROM clips_fts WHERE clips_fts MATCH ?) OR instr(lower(c.source_app),lower(?))>0) "
+		args = append(args, `"`+strings.ReplaceAll(query, `"`, `""`)+`"`, query)
 	case query != "":
-		q += "AND instr(lower(c.content),lower(?))>0 "
-		args = append(args, query)
+		q += "AND (instr(lower(c.content),lower(?))>0 OR instr(lower(c.source_app),lower(?))>0) "
+		args = append(args, query, query)
 	}
 	return q, args
 }

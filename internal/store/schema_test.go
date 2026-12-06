@@ -1,14 +1,14 @@
 package store
 
 import (
-	"database/sql"
+	"github.com/ncruces/go-sqlite3/driver"
 	"testing"
 
-	_ "modernc.org/sqlite"
+	"github.com/ncruces/go-sqlite3/ext/fts5"
 )
 
 func TestTrigram(t *testing.T) {
-	db, err := sql.Open("sqlite", ":memory:")
+	db, err := driver.Open(":memory:", fts5.Register)
 	if err != nil {
 		t.Fatal(err)
 	}
