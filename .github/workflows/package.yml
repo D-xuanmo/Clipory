@@ -71,6 +71,10 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
           path: dist
@@ -89,4 +93,4 @@ jobs:
             packages+=("$archive")
           done
           gh release create "$GITHUB_REF_NAME" "${packages[@]}" \
-            --repo "$GITHUB_REPOSITORY" --verify-tag --notes-from-tag --title "Clipory $version"
+            --verify-tag --notes-from-tag --title "Clipory $version"
