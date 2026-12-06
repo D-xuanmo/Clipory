@@ -116,7 +116,7 @@ func source() core.Source {
 
 // The message-only window runs on MyGo's UI thread. Register the listener
 // explicitly so a registration failure reaches the caller.
-func watchChanges(fn func()) (func(), error) {
+func watchChanges(fn func() error, report func(error)) (func(), error) {
 	class, _ := syscall.UTF16PtrFromString("STATIC")
 	h, _, err := user32.NewProc("CreateWindowExW").Call(0, uintptr(unsafe.Pointer(class)), 0, 0, 0, 0, 0, 0, ^uintptr(2), 0, 0, 0)
 	if h == 0 {
@@ -126,19 +126,44 @@ func watchChanges(fn func()) (func(), error) {
 	setProc := user32.NewProc("SetWindowLongPtrW")
 	callProc := user32.NewProc("CallWindowProcW")
 	var original uintptr
-	const update = 0x031d
-	busy := false
+	const update, timerMessage, timerID = 0x031d, 0x0113, 1
 	last, _ := sequence()
+	timer := user32.NewProc("SetTimer")
+	killTimer := user32.NewProc("KillTimer")
+	retries := 0
+	reading := false
+	deferRead := func() {
+		// Return from WM_CLIPBOARDUPDATE first: OLE writers may still be
+		// flushing delayed formats. Never hold the clipboard in that notification.
+		if ok, _, e := timer.Call(h, timerID, 30, 0); ok == 0 {
+			report(fmt.Errorf("SetTimer: %w", e))
+		}
+	}
 	callback := syscall.NewCallback(func(hwnd, msg, wp, lp uintptr) uintptr {
-		if msg == update {
+		switch {
+		case msg == update:
+			retries = 0
+			deferRead()
+			return 0
+		case msg == timerMessage && wp == timerID:
+			killTimer.Call(h, timerID)
 			current, _ := sequence()
-			if !busy && current != last {
-				busy = true
+			if reading || current == last {
+				return 0
+			}
+			reading = true
+			err := fn()
+			reading = false
+			if errors.Is(err, windows.ERROR_ACCESS_DENIED) && retries < 8 {
+				retries++
+				deferRead()
+			} else {
 				last = current
-				fn()
-				busy = false
-				if after, _ := sequence(); after != last {
-					user32.NewProc("PostMessageW").Call(hwnd, update, 0, 0)
+				if err != nil {
+					report(err)
+				}
+				if next, _ := sequence(); next != last {
+					deferRead()
 				}
 			}
 			return 0
@@ -152,7 +177,7 @@ func watchChanges(fn func()) (func(), error) {
 		destroy.Call(h)
 		return nil, fmt.Errorf("SetWindowLongPtrW: %w", err)
 	}
-	stop := func() { setProc.Call(h, wndProc, original); destroy.Call(h) }
+	stop := func() { killTimer.Call(h, timerID); setProc.Call(h, wndProc, original); destroy.Call(h) }
 	ok, _, err := user32.NewProc("AddClipboardFormatListener").Call(h)
 	if ok == 0 {
 		stop()

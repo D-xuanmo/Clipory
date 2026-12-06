@@ -55,9 +55,7 @@ func (m *Monitor) Read() (core.Sample, bool, error) {
 	formats := mygo.Clipboard.Formats()
 	var text []byte
 	switch {
-	case slices.Contains(formats, transfer.FileList):
-		s.Files, err = mygo.Clipboard.ReadFiles()
-	case slices.Contains(formats, transfer.URIList):
+	case slices.Contains(formats, transfer.FileList), slices.Contains(formats, transfer.URIList):
 		// Remote URIs are links, not local file lists.
 		s.Files, err = mygo.Clipboard.ReadFiles()
 	}
@@ -68,11 +66,6 @@ func (m *Monitor) Read() (core.Sample, bool, error) {
 		switch {
 		case slices.Contains(formats, transfer.PNG):
 			s.PNG, err = mygo.Clipboard.ReadFormat(transfer.PNG)
-		case slices.Contains(mygo.Clipboard.AvailableFormats(), "public.tiff"):
-			s.PNG = mygo.Clipboard.ReadImage()
-			if len(s.PNG) == 0 {
-				err = errors.New("TIFF conversion to PNG failed")
-			}
 		case slices.Contains(formats, transfer.Text):
 			text, err = mygo.Clipboard.ReadFormat(transfer.Text)
 			s.Text = string(text)
@@ -100,16 +93,17 @@ func (m *Monitor) Watch(accept func(core.Sample), report func(error)) (func(), e
 	if _, err := sequence(); err != nil {
 		return nil, fmt.Errorf("open clipboard monitor: %w", err)
 	}
-	return watchChanges(func() {
+	return watchChanges(func() error {
 		s, ok, err := m.Read()
+		if errors.Is(err, mygo.ErrClipboardChanged) {
+			return nil
+		}
 		if err != nil {
-			if !errors.Is(err, mygo.ErrClipboardChanged) {
-				report(err)
-			}
-			return
+			return err
 		}
 		if ok {
 			accept(s)
 		}
-	})
+		return nil
+	}, report)
 }

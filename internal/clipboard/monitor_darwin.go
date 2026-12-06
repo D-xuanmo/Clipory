@@ -113,4 +113,10 @@ func source() core.Source {
 	}
 	return core.Source{App: app, BundleID: id, Path: path}
 }
-func watchChanges(fn func()) (func(), error) { return mygo.Clipboard.OnChanged(fn), nil }
+func watchChanges(fn func() error, report func(error)) (func(), error) {
+	return mygo.Clipboard.OnChanged(func() {
+		if err := fn(); err != nil {
+			report(err)
+		}
+	}), nil
+}

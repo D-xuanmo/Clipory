@@ -28,6 +28,6 @@ func source() core.Source { return core.Source{} }
 func sequence() (uint64, error) {
 	return 0, errors.New("continuous collection is supported on macOS and Windows")
 }
-func watchChanges(func()) (func(), error) {
+func watchChanges(func() error, func(error)) (func(), error) {
 	return nil, errors.New("Linux continuous collection is unavailable")
 }
