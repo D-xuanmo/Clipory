@@ -14,10 +14,13 @@ import (
 func TestSidebarIconAtDisplayScale(t *testing.T) {
 	const size = design.SidebarIconSize
 	icon := pages[generalPage].icon
-	tt := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(ui.Transparent)
-		ui.Icon(c, icon).Size(size, size)
-	}, size, size)
+	renderIcon := func(side int) *ui.Tester {
+		return ui.NewTester(func(c *ui.Context) {
+			c.Root().Background(ui.Transparent)
+			ui.Icon(c, icon).Size(float32(side), float32(side))
+		}, side, side)
+	}
+	tt := renderIcon(size)
 	for _, scale := range []float32{1, 1.5, 2, 3, 1} {
 		tt.SetScale(scale)
 		frame := tt.Image()
@@ -25,8 +28,9 @@ func TestSidebarIconAtDisplayScale(t *testing.T) {
 		if frame.Bounds().Dx() != pixels || frame.Bounds().Dy() != pixels {
 			t.Fatalf("scale %g: frame %v, want %dx%d", scale, frame.Bounds(), pixels, pixels)
 		}
-		// Compare coverage to the SVG drawn directly at the target resolution.
-		reference := icon.Image(pixels, pixels, nil)
+		// Render the reference at the target pixel size on a 1x surface. Both
+		// frames then use the platform's coverage correction at their edges.
+		reference := renderIcon(pixels).Image()
 		hasEdge := false
 		for y := range pixels {
 			for x := range pixels {
