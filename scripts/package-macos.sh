@@ -22,7 +22,7 @@ app="$scratch/Clipory.app"
 trap 'rm -rf "$scratch"' EXIT
 binary=${1:-"$scratch/clipory"}
 if [ "$#" -eq 0 ]; then
-    CGO_ENABLED=0 go build -o "$binary" ./cmd/clipory
+    sh scripts/build-release.sh "$binary"
 fi
 if ! file -b "$binary" | grep -q 'Mach-O.*executable'; then
     echo "Expected a macOS executable: $binary" >&2

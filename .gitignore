@@ -1,5 +1,6 @@
 /build/
 /dist/
+/.release-keys/
 /docs/
 /clipory
 /clipory.exe

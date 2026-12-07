@@ -51,18 +51,22 @@ jobs:
           app="dist/$PACKAGE-local/Clipory.app"
           test "$("$app/Contents/MacOS/Clipory" -version)" = "${GITHUB_REF_NAME#v}"
           mv "dist/$PACKAGE-local.zip" "dist/$PACKAGE.zip"
+          COPYFILE_DISABLE=1 tar -czf "dist/$PACKAGE.tar.gz" -C "dist/$PACKAGE-local" Clipory.app
       - name: Package Windows
         if: runner.os == 'Windows'
         run: |
           mkdir -p build dist
-          go build -trimpath -ldflags="-H=windowsgui" -o build/Clipory.exe ./cmd/clipory
+          sh scripts/build-release.sh build/Clipory.exe
           test "$(build/Clipory.exe -version | tr -d '\r')" = "${GITHUB_REF_NAME#v}"
           cd build
           python -m zipfile -c "../dist/$PACKAGE.zip" Clipory.exe
+          tar -czf "../dist/$PACKAGE.tar.gz" Clipory.exe
       - uses: actions/upload-artifact@v7
         with:
-          path: dist/${{ env.PACKAGE }}.zip
-          archive: false
+          name: ${{ env.PACKAGE }}
+          path: |
+            dist/${{ env.PACKAGE }}.zip
+            dist/${{ env.PACKAGE }}.tar.gz
           if-no-files-found: error
 
   release:
@@ -78,9 +82,12 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           path: dist
-          pattern: Clipory-*.zip
+          pattern: Clipory-*
           merge-multiple: true
-          skip-decompress: true
+      - name: Sign update manifests
+        env:
+          CLIPORY_UPDATE_SIGNING_KEY: ${{ secrets.CLIPORY_UPDATE_SIGNING_KEY }}
+        run: python3 scripts/sign-updates.py "$GITHUB_REF_NAME" dist
       - name: Verify packages and publish release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -92,5 +99,5 @@ jobs:
             unzip -tq "$archive"
             packages+=("$archive")
           done
-          gh release create "$GITHUB_REF_NAME" "${packages[@]}" \
+          gh release create "$GITHUB_REF_NAME" "${packages[@]}" dist/*.tar.gz dist/update-*.json \
             --verify-tag --notes-from-tag --title "Clipory $version"

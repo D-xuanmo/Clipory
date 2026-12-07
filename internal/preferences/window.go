@@ -17,8 +17,11 @@ import (
 	"github.com/D-xuanmo/Clipory/internal/store"
 	design "github.com/D-xuanmo/Clipory/internal/ui"
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/plugins/updater"
 	"github.com/egoist/mygo/ui"
 )
+
+const CheckForUpdatesLabel = "检查更新"
 
 var ctx = context.Background()
 
@@ -394,7 +397,12 @@ func (w *Window) about(c *ui.Context) {
 		}
 		ui.Icon(c, wordmark).Size(108, 34).TextColor(ink).AccessHidden(true)
 	})
-	row(c, "版本", func() { ui.Text(c, mygo.App.Version()).FontSize(14) })
+	row(c, "版本", func() {
+		ui.Text(c, mygo.App.Version()).FontSize(14)
+		if ui.Button(c, CheckForUpdatesLabel).Clicked() {
+			updater.CheckForUpdates()
+		}
+	})
 	row(c, "许可证", func() { ui.Text(c, "MIT License").FontSize(14) })
 	settingRow(c).Children(func() {
 		if ui.Button(c, "查看使用引导").Clicked() {

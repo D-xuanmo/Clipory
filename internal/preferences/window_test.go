@@ -99,6 +99,9 @@ func TestSettingsControls(t *testing.T) {
 	if _, ok := tt.AccessByRole(ui.RoleHeading, "clipory"); !ok {
 		t.Fatal("about page missing")
 	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, "检查更新"); !ok {
+		t.Fatal("about page is missing the update check")
+	}
 }
 
 func TestRejectShortcutPersistsPreviousBinding(t *testing.T) {

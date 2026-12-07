@@ -18,6 +18,8 @@ import (
 	"github.com/D-xuanmo/Clipory/internal/store"
 	feedback "github.com/D-xuanmo/Clipory/internal/ui"
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/plugins/updater"
+	"github.com/egoist/mygo/plugins/updater/native"
 )
 
 func history(dir, query string) error {
@@ -47,6 +49,10 @@ func collect(dir string) error {
 		return err
 	}
 	defer db.Close()
+	mygo.Use(native.New(updater.Options{
+		Icon: assets.AppIcon, Language: "zh-CN",
+		Strings: map[string]updater.Strings{"zh-Hans": {MenuItem: preferences.CheckForUpdatesLabel}},
+	}))
 	mygo.App.OnWindowAllClosed(func() {})
 	var startupErr error
 	mygo.App.WhenReady(func() {
@@ -80,6 +86,7 @@ func collect(dir string) error {
 			items := []*mygo.MenuItem{
 				{Label: "打开 Clipory", Click: func(*mygo.MenuItem, *mygo.Window) { prefs.Dismiss(); picker.Show() }},
 				{Label: "设置…", Click: func(*mygo.MenuItem, *mygo.Window) { prefs.Show() }},
+				updater.MenuItem(),
 			}
 			if flag == "true" {
 				items = append(items, &mygo.MenuItem{Label: "已暂停记录", Disabled: true})
