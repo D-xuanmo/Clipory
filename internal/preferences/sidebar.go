@@ -45,7 +45,7 @@ func (w *Window) sidebar(c *ui.Context, pal design.Palette) {
 			}
 			b.Children(func() {
 				ui.Box(c).Size(24, 24).Shrink(0).Radius(6).Center().Background(ui.Hex(page.tile)).AccessHidden(true).Children(func() {
-					ui.Icon(c, page.icon).Size(17, 17).TextColor(ui.Hex("#FFFFFF"))
+					ui.Icon(c, page.icon).Size(design.SidebarIconSize, design.SidebarIconSize).TextColor(ui.Hex("#FFFFFF"))
 				})
 				ui.Text(c, page.name).FontSize(14).FontWeight(weight).TextColor(ui.Hex(ink))
 			})

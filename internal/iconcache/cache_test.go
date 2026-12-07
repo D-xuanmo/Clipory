@@ -25,6 +25,13 @@ func TestReuseRunningAppIcon(t *testing.T) {
 	if got, err := ForApp(dir, core.Source{BundleID: src.BundleID}, nil); err != nil || got != legacy {
 		t.Fatalf("legacy icon for unavailable application: key=%q err=%v", got, err)
 	}
+	previous := fmt.Sprintf("%x-40.png", sha256.Sum256([]byte("bundle:"+src.BundleID)))
+	if err := os.WriteFile(filepath.Join(dir, "icons", previous), assets.AppIcon, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := ForApp(dir, core.Source{BundleID: src.BundleID}, nil); err != nil || got != previous {
+		t.Fatalf("40-pixel icon for unavailable application: key=%q err=%v", got, err)
+	}
 	calls := 0
 	load := func() ([]byte, error) {
 		calls++

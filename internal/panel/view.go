@@ -175,7 +175,7 @@ func (p *Panel) toolbar(c *ui.Context, w float32) {
 			if button.Hovered() || button.FocusVisible() {
 				color = p.colors.Accent
 			}
-			button.Children(func() { ui.Icon(c, settingsIcon).Size(18, 18).TextColor(ui.Hex(color)) })
+			button.Children(func() { ui.Icon(c, settingsIcon).Size(d.ToolbarIconSize, d.ToolbarIconSize).TextColor(ui.Hex(color)) })
 			if button.Clicked() {
 				p.hide(nil)
 				p.OpenSettings()

@@ -25,7 +25,7 @@ func ForApp(dir string, src core.Source, runningIcon func() ([]byte, error)) (st
 		candidates := []string{key}
 		if runningIcon == nil && src.Path == "" {
 			// An uninstalled app may only have an icon cached by an earlier build.
-			candidates = append(candidates, fmt.Sprintf("%x.png", hash))
+			candidates = append(candidates, fmt.Sprintf("%x-40.png", hash), fmt.Sprintf("%x.png", hash))
 		}
 		for _, candidate := range candidates {
 			if _, err := os.Stat(filepath.Join(dir, "icons", candidate)); err == nil {

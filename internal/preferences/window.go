@@ -395,7 +395,7 @@ func (w *Window) about(c *ui.Context) {
 		} else {
 			ui.Text(c, "应用图标加载失败").Description(err.Error())
 		}
-		ui.Icon(c, wordmark).Size(108, 34).TextColor(ink).AccessHidden(true)
+		ui.Icon(c, wordmark).Width(design.WordmarkWidth).TextColor(ink).AccessHidden(true)
 	})
 	row(c, "版本", func() {
 		ui.Text(c, mygo.App.Version()).FontSize(14)
@@ -413,7 +413,7 @@ func (w *Window) about(c *ui.Context) {
 
 var wordmark = ui.MustParseSVG(assets.Wordmark)
 var aboutIcon = sync.OnceValues(func() (*ui.Bitmap, error) {
-	return ui.DecodeBitmapScaled(assets.AppIcon, 3*aboutIconSize)
+	return ui.DecodeBitmapScaled(assets.AppIcon, design.BitmapOversample*aboutIconSize)
 })
 
 func (w *Window) refreshPermissions() {

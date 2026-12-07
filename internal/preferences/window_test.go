@@ -2,12 +2,46 @@ package preferences
 
 import (
 	"errors"
+	"math"
 	"testing"
 
 	"github.com/D-xuanmo/Clipory/internal/settings"
 	"github.com/D-xuanmo/Clipory/internal/store"
+	design "github.com/D-xuanmo/Clipory/internal/ui"
 	"github.com/egoist/mygo/ui"
 )
+
+func TestSidebarIconAtDisplayScale(t *testing.T) {
+	const size = design.SidebarIconSize
+	icon := pages[generalPage].icon
+	tt := ui.NewTester(func(c *ui.Context) {
+		c.Root().Background(ui.Transparent)
+		ui.Icon(c, icon).Size(size, size)
+	}, size, size)
+	for _, scale := range []float32{1, 1.5, 2, 3, 1} {
+		tt.SetScale(scale)
+		frame := tt.Image()
+		pixels := int(math.Round(size * float64(scale)))
+		if frame.Bounds().Dx() != pixels || frame.Bounds().Dy() != pixels {
+			t.Fatalf("scale %g: frame %v, want %dx%d", scale, frame.Bounds(), pixels, pixels)
+		}
+		// Compare coverage to the SVG drawn directly at the target resolution.
+		reference := icon.Image(pixels, pixels, nil)
+		hasEdge := false
+		for y := range pixels {
+			for x := range pixels {
+				a := frame.RGBAAt(x, y).A
+				if want := reference.RGBAAt(x, y).A; a != want {
+					t.Fatalf("scale %g at (%d,%d): alpha %d, want %d", scale, x, y, a, want)
+				}
+				hasEdge = hasEdge || (a > 0 && a < 255)
+			}
+		}
+		if !hasEdge {
+			t.Fatalf("scale %g: icon has no antialiased edge pixels", scale)
+		}
+	}
+}
 
 func TestSettingsControls(t *testing.T) {
 	db, err := store.Open(t.TempDir())

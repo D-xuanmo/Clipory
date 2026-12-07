@@ -12,6 +12,8 @@
     <string>Clipory</string>
     <key>CFBundleIconFile</key>
     <string>Clipory.icns</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
     <key>LSUIElement</key>
     <true/>
 </dict>

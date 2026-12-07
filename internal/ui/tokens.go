@@ -59,9 +59,13 @@ var Light = Palette{
 const (
 	SearchMaxWidth      = 420
 	SearchWidthFraction = .46
+	BitmapOversample    = 4
 	SourceIconSize      = 20
-	SourceIconPixels    = 2 * SourceIconSize
+	SourceIconPixels    = BitmapOversample * SourceIconSize
+	SidebarIconSize     = 17
+	ToolbarIconSize     = 18
 	CardActionIconSize  = 16
+	WordmarkWidth       = 108
 	FocusHalo           = 3
 	HoverLift           = 2
 	SelectionBorder     = 2
