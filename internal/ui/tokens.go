@@ -45,18 +45,18 @@ var MotionCurve = native.CubicBezier(.2, .7, .3, 1)
 type Palette struct {
 	AccentSoftOpacity                                             float32
 	Background, Surface, Surface2, Surface3, Border, BorderStrong string
-	Text, Text2, Text3, Accent, AccentText, Pin, Danger, OK       string
+	Text, Text2, Text3, Accent, AccentText, Favorite, Danger, OK  string
 }
 
 var Dark = Palette{
 	Background: "#0E1014", Surface: "#161A21", Surface2: "#1D222B", Surface3: "#252B36",
 	Border: "#2A313D", BorderStrong: "#3A4351", Text: "#E8EBF0", Text2: "#9AA4B2", Text3: "#6B7480",
-	Accent: "#5B8CFF", AccentSoftOpacity: .16, AccentText: "#A9C2FF", Pin: "#F5B544", Danger: "#FF6B6B", OK: "#4ADE80",
+	Accent: "#5B8CFF", AccentSoftOpacity: .16, AccentText: "#A9C2FF", Favorite: "#F5B544", Danger: "#FF6B6B", OK: "#4ADE80",
 }
 var Light = Palette{
 	Background: "#F4F6FA", Surface: "#FFFFFF", Surface2: "#F2F4F8", Surface3: "#E8ECF3",
 	Border: "#E1E5EC", BorderStrong: "#CBD2DC", Text: "#141821", Text2: "#5A6472", Text3: "#8A93A0",
-	Accent: "#2F6BFF", AccentSoftOpacity: .10, AccentText: "#1E4FD6", Pin: "#C98A12", Danger: "#D93A3A", OK: "#12A150",
+	Accent: "#2F6BFF", AccentSoftOpacity: .10, AccentText: "#1E4FD6", Favorite: "#C98A12", Danger: "#D93A3A", OK: "#12A150",
 }
 
 const (

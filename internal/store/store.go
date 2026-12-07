@@ -139,6 +139,7 @@ func (s *Store) Capture(ctx context.Context, sample core.Sample, iconKey string,
 }
 
 const columns = `c.id,c.content,c.kind,c.content_hash,c.byte_size,coalesce(c.source_app,''),coalesce(c.source_bundle_id,''),coalesce(c.icon_key,''),coalesce(c.meta_json,''),c.is_secret,c.created_at,c.last_used_at,c.use_count`
+const recentFirst = "ORDER BY c.last_used_at DESC,c.id DESC"
 
 // Search treats input as literal text. FTS5's trigram tokenizer cannot
 // index one or two runes; instr covers those queries without wildcard syntax.
@@ -152,7 +153,7 @@ func (s *Store) Search(ctx context.Context, tab int64, query string, limit int) 
 	predicate, values := match(query)
 	q += predicate
 	args = append(args, values...)
-	q += "ORDER BY c.last_used_at DESC,c.id DESC LIMIT ?"
+	q += recentFirst + " LIMIT ?"
 	rows, err := s.db.QueryContext(ctx, q, append(args, limit)...)
 	if err != nil {
 		return nil, err

@@ -26,9 +26,10 @@ func TestTabWorkflow(t *testing.T) {
 			t.Fatal(e)
 		}
 	}
-	id, err := db.Capture(ctx, core.Sample{Text: "周会记录", Source: core.Source{App: "飞书"}}, "", time.Now())
+	now := time.Now()
+	id, err := db.Capture(ctx, core.Sample{Text: "周会记录", Source: core.Source{App: "飞书"}}, "", now.Add(-time.Minute))
 	check(err)
-	_, err = db.Capture(ctx, core.Sample{Text: "第二条", Source: core.Source{App: "Finder"}}, "", time.Now())
+	latest, err := db.Capture(ctx, core.Sample{Text: "第二条", Source: core.Source{App: "Finder"}}, "", now)
 	check(err)
 	check(db.AddToTab(ctx, store.FavoriteTab, id))
 	p := &Panel{db: db, dir: dir, visible: true, tab: store.HistoryTab, cardWidth: d.CardWidth, showSource: true, colors: d.Dark, scroll: map[int64]*ui.ScrollState{}, images: map[string]*ui.Bitmap{}, screen: mygo.Rectangle{Width: 1200, Height: 900}}
@@ -67,8 +68,11 @@ func TestTabWorkflow(t *testing.T) {
 		}
 	}
 	wantCount(2)
-	if p.cards()[0].ID != id {
-		t.Fatal("favorite did not precede more recent history")
+	if p.cards()[0].ID != latest || p.cards()[1].ID != id {
+		t.Fatal("history should show the newer card before the older favorite")
+	}
+	if groupName(p.cards()[1], now) != "最近一小时" {
+		t.Fatal("favorite should appear in its time group")
 	}
 	check(tt.Click("收藏"))
 	wantCount(1)

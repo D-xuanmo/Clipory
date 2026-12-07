@@ -17,6 +17,7 @@ type Tab struct {
 type Card struct {
 	ID, LastUsed                      int64
 	Kind, Excerpt, App, IconKey, Meta string
+	Bytes                             int
 	Tabs                              map[int64]bool
 }
 type PanelHistory struct {
@@ -56,16 +57,15 @@ func (s *Store) PanelHistory(ctx context.Context, query string) (PanelHistory, e
 		return h, err
 	}
 	predicate, args := match(query)
-	rows, err = tx.QueryContext(ctx, `SELECT c.id,c.last_used_at,c.kind,substr(c.content,1,512),coalesce(c.source_app,''),coalesce(c.icon_key,''),coalesce(c.meta_json,'')
- FROM clips c LEFT JOIN tab_items fav ON fav.clip_id=c.id AND fav.tab_id=? `+predicate+
-		" ORDER BY (fav.clip_id IS NOT NULL) DESC,c.last_used_at DESC,c.id DESC", append([]any{FavoriteTab}, args...)...)
+	rows, err = tx.QueryContext(ctx, `SELECT c.id,c.last_used_at,c.kind,substr(c.content,1,512),coalesce(c.source_app,''),coalesce(c.icon_key,''),coalesce(c.meta_json,''),c.byte_size
+ FROM clips c `+predicate+recentFirst, args...)
 	if err != nil {
 		return h, err
 	}
 	byID := make(map[int64]*Card)
 	for rows.Next() {
 		c := new(Card)
-		if err = rows.Scan(&c.ID, &c.LastUsed, &c.Kind, &c.Excerpt, &c.App, &c.IconKey, &c.Meta); err != nil {
+		if err = rows.Scan(&c.ID, &c.LastUsed, &c.Kind, &c.Excerpt, &c.App, &c.IconKey, &c.Meta, &c.Bytes); err != nil {
 			rows.Close()
 			return h, err
 		}
