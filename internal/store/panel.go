@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"database/sql"
+	"strings"
+
 	"github.com/D-xuanmo/Clipory/internal/core"
 )
 
@@ -17,6 +19,7 @@ type Tab struct {
 type Card struct {
 	ID, LastUsed                      int64
 	Kind, Excerpt, App, IconKey, Meta string
+	CustomTitle                       string
 	Bytes                             int
 	Tabs                              map[int64]bool
 }
@@ -57,7 +60,8 @@ func (s *Store) PanelHistory(ctx context.Context, query string) (PanelHistory, e
 		return h, err
 	}
 	predicate, args := match(query)
-	rows, err = tx.QueryContext(ctx, `SELECT c.id,c.last_used_at,c.kind,substr(c.content,1,512),coalesce(c.source_app,''),coalesce(c.icon_key,''),coalesce(c.meta_json,''),c.byte_size
+	rows, err = tx.QueryContext(ctx, `SELECT c.id,c.last_used_at,c.kind,substr(c.content,1,512),coalesce(c.source_app,''),coalesce(c.icon_key,''),coalesce(c.meta_json,''),c.byte_size,
+ coalesce(CASE WHEN json_valid(c.meta_json) THEN c.meta_json->>'title' END,'')
  FROM clips c `+predicate+recentFirst, args...)
 	if err != nil {
 		return h, err
@@ -65,7 +69,7 @@ func (s *Store) PanelHistory(ctx context.Context, query string) (PanelHistory, e
 	byID := make(map[int64]*Card)
 	for rows.Next() {
 		c := new(Card)
-		if err = rows.Scan(&c.ID, &c.LastUsed, &c.Kind, &c.Excerpt, &c.App, &c.IconKey, &c.Meta, &c.Bytes); err != nil {
+		if err = rows.Scan(&c.ID, &c.LastUsed, &c.Kind, &c.Excerpt, &c.App, &c.IconKey, &c.Meta, &c.Bytes, &c.CustomTitle); err != nil {
 			rows.Close()
 			return h, err
 		}
@@ -107,6 +111,21 @@ func (s *Store) PanelHistory(ctx context.Context, query string) (PanelHistory, e
 		}
 	}
 	return h, tx.Commit()
+}
+
+func (s *Store) SetCardTitle(ctx context.Context, id int64, title string) error {
+	// A null in the merge patch removes the override and preserves other metadata.
+	result, err := s.db.ExecContext(ctx, `UPDATE clips SET meta_json=json_patch(coalesce(nullif(meta_json,''),'{}'),json_object('title',nullif(?,'')))
+		WHERE id=? AND deleted_at IS NULL AND is_secret=0`, strings.TrimSpace(title), id)
+	if err != nil {
+		return err
+	}
+	if n, err := result.RowsAffected(); err != nil {
+		return err
+	} else if n == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
 }
 
 func (s *Store) Clip(ctx context.Context, id int64) (core.Clip, error) {

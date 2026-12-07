@@ -1,6 +1,7 @@
 package panel
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -53,7 +54,7 @@ func (p *Panel) appIcon(c *ui.Context, card *store.Card) {
 	name := appName(card.App)
 	if key := card.IconKey; key != "" && filepath.Base(key) == key {
 		if img := p.bitmap(filepath.Join("icons", key), d.SourceIconPixels); img != nil {
-			ui.Image(c, img).Label(name+"图标").Size(d.SourceIconSize, d.SourceIconSize).Radius(d.SpaceXS).Clip()
+			ui.Image(c, img).Label(name+"图标").Size(d.SourceIconSize, d.SourceIconSize).Radius(d.RadiusS).Clip()
 			return
 		}
 	}
@@ -66,7 +67,9 @@ func (p *Panel) appIcon(c *ui.Context, card *store.Card) {
 	if bg == "" {
 		bg = p.colors.BorderStrong
 	}
-	ui.Box(c).Label(name+"首字符图标").Size(d.SourceIconSize, d.SourceIconSize).Radius(d.SpaceXS).Center().Background(ui.Hex(bg)).Children(func() { ui.Text(c, string(initial)).FontSize(d.FontBody).TextColor(ui.RGB(255, 255, 255)) })
+	ui.Box(c).Label(name+"首字符图标").Size(d.SourceIconSize, d.SourceIconSize).Radius(d.RadiusS).Center().Background(ui.Hex(bg)).Children(func() {
+		ui.Text(c, string(initial)).FontSize(d.FontTitle).TextColor(ui.RGB(255, 255, 255))
+	})
 }
 func relative(at int64, now time.Time) string {
 	t := time.UnixMilli(at).In(now.Location())
@@ -101,49 +104,34 @@ func groupName(card *store.Card, now time.Time) string {
 	return "更早"
 }
 func (p *Panel) card(c *ui.Context, card *store.Card) {
-	tile := ui.Column(c.Key(card.ID)).Label(kinds[card.Kind]+"卡片").Size(d.CardWidth, d.CardHeight).Shrink(0).Radius(d.RadiusL).Padding(d.SpaceM).Gap(d.SpaceS).Background(ui.Hex(p.colors.Surface2)).Border(1, ui.Hex(p.colors.Border))
+	kind := kinds[card.Kind]
+	tile := ui.Column(c.Key(card.ID)).Label(kind+"卡片").Size(d.CardWidth, d.CardHeight).Shrink(0).Radius(d.RadiusL).Padding(d.SpaceM).Gap(d.SpaceS).Background(ui.Hex(p.colors.Surface2)).Border(1, ui.Hex(p.colors.Border))
 	hover := tile.Hovered()
 	selected := card.ID == p.selected
 	if hover {
-		tile.Translate(0, -d.HoverLift).BorderColor(ui.Hex(p.colors.BorderStrong))
+		tile.BorderColor(ui.Hex(p.colors.BorderStrong))
 	}
 	if selected {
 		tile.Border(d.SelectionBorder, ui.Hex(p.colors.Accent)).Shadow(0, 0, 0, d.FocusHalo, p.soft())
 	}
 	tile.Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(d.SpaceS).Children(func() {
+		ui.Row(c).FillWidth().Height(d.SourceIconSize).AlignItems(ui.Center).Gap(d.SpaceS).Children(func() {
+			title := cmp.Or(card.CustomTitle, kind)
+			ui.Text(c, title).SingleLine().Width(0).Grow(1).FontSize(d.FontSubtitle).TextColor(ui.Hex(p.colors.Text)).Tooltip(title)
+			if hover || selected {
+				p.cardActions(c, card)
+			}
 			if p.showSource {
 				p.appIcon(c, card)
-				app := ui.Text(c, appName(card.App)).SingleLine().Grow(1).FontSize(d.FontSmall).TextColor(ui.Hex(p.colors.Text2))
-				if hover || selected {
-					app.Margin(0, 3*d.SpaceXXL, 0, 0)
-				}
 			}
 		})
 		p.body(c, card, card.Excerpt, false)
 		ui.Row(c).AlignItems(ui.Center).Gap(d.SpaceXS).Children(func() {
-			ui.Text(c, kinds[card.Kind]+" · "+relative(card.LastUsed, c.Now())).FontSize(d.FontCaption).Grow(1).TextColor(ui.Hex(p.colors.Text3))
+			ui.Text(c, relative(card.LastUsed, c.Now())).FontSize(d.FontCaption).Grow(1).TextColor(ui.Hex(p.colors.Text3))
 			if card.Tabs[store.FavoriteTab] {
 				ui.Text(c, "已收藏").FontSize(d.FontCaption).TextColor(ui.Hex(p.colors.Favorite))
 			}
 		})
-		if hover || selected {
-			ui.Row(c).Absolute().Top(d.SpaceXS).Right(d.SpaceXS).Gap(d.SpaceXS).Children(func() {
-				if p.action(c, "预览", previewIcon, p.colors.Text2) {
-					p.openPreview(card)
-				}
-				icon, color := starIcon, p.colors.Text2
-				if card.Tabs[store.FavoriteTab] {
-					icon, color = filledStarIcon, p.colors.Favorite
-				}
-				if p.action(c, favoriteLabel(card), icon, color) {
-					p.membership(card, store.FavoriteTab)
-				}
-				if p.action(c, "删除", deleteIcon, p.colors.Text2) {
-					p.askDelete(card.ID)
-				}
-			})
-		}
 	})
 	if tile.DoubleClicked() {
 		p.selected = card.ID
@@ -164,6 +152,24 @@ var previewIcon = glyph("none", "M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z M1
 var starIcon = glyph("none", starPath)
 var filledStarIcon = glyph("currentColor", starPath)
 var deleteIcon = glyph("none", "M3 6h18 M9 6V3h6v3 M6 6l1 15h10l1-15 M10 10v7 M14 10v7")
+
+func (p *Panel) cardActions(c *ui.Context, card *store.Card) {
+	ui.Row(c).Gap(d.SpaceXS).Children(func() {
+		if p.action(c, "预览", previewIcon, p.colors.Text2) {
+			p.openPreview(card)
+		}
+		icon, color := starIcon, p.colors.Text2
+		if card.Tabs[store.FavoriteTab] {
+			icon, color = filledStarIcon, p.colors.Favorite
+		}
+		if p.action(c, favoriteLabel(card), icon, color) {
+			p.membership(card, store.FavoriteTab)
+		}
+		if p.action(c, "删除", deleteIcon, p.colors.Text2) {
+			p.askDelete(card.ID)
+		}
+	})
+}
 
 func (p *Panel) action(c *ui.Context, name string, icon *ui.SVG, color string) bool {
 	b := ui.ButtonBase(c.Key(name)).KeepFocus().Label(name).Tooltip(name).Size(d.SpaceXXL, d.SpaceXXL).Radius(d.RadiusS).Center().Background(ui.Hex(p.colors.Surface3))
@@ -265,11 +271,51 @@ func (p *Panel) cardMenu(m *ui.Menu, c *store.Card) {
 	if m.Item("预览").Chosen() {
 		p.openPreview(c)
 	}
+	if m.Item("修改标题").Chosen() {
+		p.titleEdit = &cardTitleEdit{id: c.ID, draft: c.CustomTitle, defaultTitle: kinds[c.Kind]}
+	}
 	m.Separator()
 	if m.Item("删除").Danger().Chosen() {
 		p.askDelete(c.ID)
 	}
 }
+
+type cardTitleEdit struct {
+	id                  int64
+	draft, defaultTitle string
+	err                 error
+}
+
+func (p *Panel) editCardTitle(c *ui.Context) {
+	edit := p.titleEdit
+	if edit == nil {
+		return
+	}
+	open := true
+	ui.Modal(c.Key("card-title"), &open, func() {
+		ui.Text(c, "修改标题").FontSize(d.FontSubtitle)
+		field := ui.TextInput(c, &edit.draft).Label("卡片标题").Placeholder("留空使用「" + edit.defaultTitle + "」").Width(d.CardWidth).AutoFocus()
+		if edit.err != nil {
+			ui.Text(c, "保存失败："+edit.err.Error()).TextColor(ui.Hex(p.colors.Danger))
+		}
+		ui.Row(c).FillWidth().Justify(ui.End).Gap(d.SpaceS).Children(func() {
+			if ui.Button(c, "取消").Clicked() {
+				open = false
+			}
+			if ui.PrimaryButton(c, "保存").Clicked() || field.Submitted() {
+				edit.err = p.db.SetCardTitle(ctx, edit.id, edit.draft)
+				if edit.err == nil {
+					open = false
+					p.refresh()
+				}
+			}
+		})
+	})
+	if !open {
+		p.titleEdit = nil
+	}
+}
+
 func (p *Panel) body(c *ui.Context, card *store.Card, content string, preview bool) {
 	area := ui.Box(c.Key(p.generation)).FillWidth().Grow(1).Clip()
 	area.Children(func() {

@@ -7,12 +7,12 @@ import (
 )
 
 const (
-	PanelHeight     = 300
+	PanelHeight     = 352
 	SurfaceOpacity  = .92
 	BlurRadius      = 28
 	Saturation      = 1.4
-	CardWidth       = 232
-	CardHeight      = 172
+	CardWidth       = 280
+	CardHeight      = 220
 	CardGap         = 12
 	FontCaption     = 11
 	FontSmall       = 12
@@ -60,17 +60,16 @@ const (
 	SearchMaxWidth      = 420
 	SearchWidthFraction = .46
 	BitmapOversample    = 4
-	SourceIconSize      = 20
+	SourceIconSize      = 32
 	SourceIconPixels    = BitmapOversample * SourceIconSize
 	SidebarIconSize     = 17
 	ToolbarIconSize     = 18
 	CardActionIconSize  = 16
 	WordmarkWidth       = 108
 	FocusHalo           = 3
-	HoverLift           = 2
 	SelectionBorder     = 2
 	PreviewWidth        = 680
 	PreviewBodyHeight   = 340
-	CardLines           = 5
+	CardLines           = 7
 	AccentBorderOpacity = .4
 )

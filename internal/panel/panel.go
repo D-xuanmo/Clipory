@@ -50,6 +50,7 @@ type Panel struct {
 	editID                        int64 // -1 creates, positive renames
 	editName                      string
 	focusEditor                   bool
+	titleEdit                     *cardTitleEdit
 	previewWindow                 *mygo.Window
 	previewOpen, confirmOpen      bool
 	preview                       store.Card
@@ -229,6 +230,7 @@ func (p *Panel) hide(after func()) {
 	p.visible = false
 	p.notice = ""
 	p.editID = 0
+	p.titleEdit = nil
 	p.closePreview()
 	p.confirmOpen = false
 	if p.Window != nil {

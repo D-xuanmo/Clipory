@@ -134,6 +134,21 @@ func TestPNG(t *testing.T) {
 	if e = json.Unmarshal([]byte(c.Meta), &meta); e != nil {
 		t.Fatal(e)
 	}
+	if e = s.SetCardTitle(ctx, c.ID, " 原型图 "); e != nil {
+		t.Fatal(e)
+	}
+	reopened := openTest(t, dir)
+	history, e := reopened.PanelHistory(ctx, "")
+	if e != nil || len(history.Cards[HistoryTab]) != 1 || history.Cards[HistoryTab][0].CustomTitle != "原型图" {
+		t.Fatalf("reopened image title: %+v, error %v", history, e)
+	}
+	if e = reopened.SetCardTitle(ctx, c.ID, " "); e != nil {
+		t.Fatal(e)
+	}
+	restored, e := s.Clip(ctx, c.ID)
+	if e != nil || restored.Meta != c.Meta || restored.Content != c.Content || restored.Hash != c.Hash || restored.Kind != c.Kind {
+		t.Fatalf("resetting the title changed the image: %+v, error %v", restored, e)
+	}
 	raw, e := os.ReadFile(filepath.Join(dir, c.Content))
 	if e != nil || !bytes.Equal(raw, b.Bytes()) || filepath.IsAbs(c.Content) {
 		t.Fatal("raw image mismatch", e)

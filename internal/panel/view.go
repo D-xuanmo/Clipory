@@ -43,6 +43,7 @@ func (p *Panel) view(c *ui.Context) {
 	})
 	if !p.previewOpen {
 		p.confirmDeletion(c)
+		p.editCardTitle(c)
 	}
 	p.showNotice(c)
 	if p.visible {
@@ -139,7 +140,7 @@ func (p *Panel) toolbar(c *ui.Context, w float32) {
 			}
 			return k.Mods == 0 && p.navigate(k.Key)
 		})
-		if !field.Composing() && p.editID == 0 && !p.previewOpen && !p.confirmOpen {
+		if !field.Composing() && p.editID == 0 && p.titleEdit == nil && !p.previewOpen && !p.confirmOpen {
 			p.keys(c)
 		}
 		if field.Focused() {

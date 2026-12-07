@@ -54,7 +54,7 @@ func stop() {
     child=nil
 }
 func show() throws -> CGRect {
-    let height: CGFloat = 300
+    let height: CGFloat = 352
     if frame()?.height == height {
         key(49,flags:[.maskAlternate]);try wait("shortcut hid panel"){frame()==nil}
     }

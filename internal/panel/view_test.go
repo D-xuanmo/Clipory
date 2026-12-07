@@ -316,6 +316,40 @@ func TestUnreadableImageShowsOnlyPermissionMessage(t *testing.T) {
 	}
 }
 
+func TestCardHoverLayout(t *testing.T) {
+	p := &Panel{colors: d.Light, showSource: true}
+	card := &store.Card{ID: 1, Kind: "text", App: "Finder", Excerpt: "示例正文", CustomTitle: strings.Repeat("这是一段很长的自定义标题", 6)}
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Padding(d.SpaceL).Children(func() { p.card(c, card) })
+	}, d.CardWidth+2*d.SpaceL, d.CardHeight+2*d.SpaceL)
+	rect := func(label string) ui.Rect {
+		t.Helper()
+		r, ok := tt.Find(label)
+		if !ok {
+			t.Fatalf("missing %q: %v", label, tt.Texts())
+		}
+		return r
+	}
+	tile, title, icon, body := rect("文本卡片"), rect(card.CustomTitle), rect("Finder首字符图标"), rect("示例正文")
+	if title.X != body.X || icon.X+icon.W != body.X+body.W || icon.W != d.SourceIconSize {
+		t.Fatalf("misaligned header: title=%v icon=%v body=%v", title, icon, body)
+	}
+	for _, hover := range []bool{true, false} {
+		if hover {
+			tt.Move(body.X+1, body.Y+1)
+		} else {
+			tt.Move(0, 0)
+		}
+		if rect("文本卡片") != tile || rect("示例正文") != body || rect("Finder首字符图标") != icon || rect(card.CustomTitle).X != title.X {
+			t.Fatalf("card or content moved when hover=%t", hover)
+		}
+		button, visible := tt.Find("删除")
+		if visible != hover || visible && button.X+button.W > icon.X {
+			t.Fatalf("unexpected action layout: hover=%t visible=%t button=%v icon=%v", hover, visible, button, icon)
+		}
+	}
+}
+
 // Exercise the released view's controls and menus against a real M1 database.
 func TestTabWorkflow(t *testing.T) {
 	dir := t.TempDir()
@@ -345,6 +379,17 @@ func TestTabWorkflow(t *testing.T) {
 		t.Fatalf("unexpected bottom panel bounds: %+v", bounds)
 	}
 	tt := ui.NewTester(p.view, bounds.Width, bounds.Height)
+	for _, showSource := range []bool{false, true} {
+		p.showSource = showSource
+		tt.Frame()
+		title, hasTitle := tt.Find("文本")
+		body, hasBody := tt.Find("第二条")
+		_, hasAppName := tt.Find("Finder")
+		_, hasIcon := tt.Find("Finder首字符图标")
+		if !hasTitle || !hasBody || title.Y >= body.Y || hasAppName || hasIcon != showSource || tt.HasText("文本 · ") {
+			t.Fatalf("unexpected card header or footer with showSource=%t: %v", showSource, tt.Texts())
+		}
+	}
 	gear, found := tt.Find("设置")
 	if !found || gear.W < 40 || gear.H < 40 {
 		t.Fatalf("settings target too small: %+v", gear)
@@ -385,9 +430,38 @@ func TestTabWorkflow(t *testing.T) {
 	if groupName(p.cards()[1], now) != "最近一小时" {
 		t.Fatal("favorite should appear in its time group")
 	}
+	editTitle := func() {
+		t.Helper()
+		check(tt.RightClick("周会记录"))
+		check(tt.ChooseMenuItem("修改标题"))
+		if !tt.Focused("卡片标题") {
+			t.Fatal("title editor did not receive keyboard focus")
+		}
+	}
+	editTitle()
+	tt.Type("周会待办")
+	tt.Key(0, ui.KeyEnter)
+	want("周会待办")
+	if !p.visible || p.cards()[0].CustomTitle != "" || p.cards()[1].CustomTitle != "周会待办" {
+		t.Fatal("editing the unselected card should only rename that card")
+	}
 	check(tt.Click("收藏"))
 	wantCount(1)
 	want("周会记录")
+	want("周会待办")
+	editTitle()
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Type("不保存")
+	tt.Key(0, ui.KeyEscape)
+	want("周会待办")
+	absent("不保存")
+	editTitle()
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Key(0, ui.KeyBackspace)
+	check(tt.Click("保存"))
+	if _, ok := tt.Find("文本"); !ok || p.cards()[0].CustomTitle != "" {
+		t.Fatal("clearing the title should restore the content type")
+	}
 	absent("第二条")
 	check(tt.Click("添加分区"))
 	tt.Type("工作")
