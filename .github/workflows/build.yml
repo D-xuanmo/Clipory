@@ -48,7 +48,7 @@ jobs:
           build/receiver build/clipory panel
           swiftc tests/probes/fullscreen-safari.swift -o build/fullscreen-safari
           build/fullscreen-safari build/clipory
-      - name: macOS panel resize, restart, Escape and blur
+      - name: macOS fixed panel size, restart, Escape and blur
         if: runner.os == 'macOS' && matrix.arch == 'arm64'
         run: |
           swiftc tests/probes/panel-lifecycle.swift -o build/panel-lifecycle

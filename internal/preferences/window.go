@@ -255,16 +255,14 @@ func (w *Window) view(c *ui.Context) {
 						switch w.page {
 						case generalPage:
 							w.general(c)
+						case tabsPage:
+							w.tabManagement(c)
 						case historyPage:
 							w.history(c)
 						case privacyPage:
 							w.privacy(c)
-						case appearancePage:
-							w.appearance(c)
 						case aboutPage:
 							w.about(c)
-						case tabsPage:
-							w.tabManagement(c)
 						}
 					})
 				})

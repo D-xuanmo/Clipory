@@ -11,7 +11,7 @@ import (
 var user32 = windows.NewLazySystemDLL("user32.dll")
 var gdi = windows.NewLazySystemDLL("gdi32.dll")
 
-// The window region includes the square bottom half and masks the acrylic.
+// Clip the acrylic to the same corners as the panel content.
 func shape(w *mygo.Window) {
 	hwnd := w.NativeHandle()
 	var r windows.Rect
@@ -20,18 +20,15 @@ func shape(w *mygo.Window) {
 		return
 	}
 	dpi, _, _ := user32.NewProc("GetDpiForWindow").Call(hwnd)
-	radius := max(1, design.PanelTopRadius*dpi/96)
+	radius := max(1, design.RadiusL*dpi/96)
 	width, height := uintptr(r.Right-r.Left), uintptr(r.Bottom-r.Top)
 	rounded, _, _ := gdi.NewProc("CreateRoundRectRgn").Call(0, 0, width+1, height+1, radius*2, radius*2)
-	square, _, _ := gdi.NewProc("CreateRectRgn").Call(0, radius, width, height)
-	drop := gdi.NewProc("DeleteObject")
-	defer drop.Call(square)
-	if n, _, _ := gdi.NewProc("CombineRgn").Call(rounded, rounded, square, 2); n != 0 {
+	if rounded != 0 {
 		if ok, _, _ := user32.NewProc("SetWindowRgn").Call(hwnd, rounded, 1); ok != 0 {
-			return
+			return // The system now owns the region.
 		}
+		gdi.NewProc("DeleteObject").Call(rounded)
 	}
-	drop.Call(rounded)
 	log.Print("could not apply panel corner region")
 }
 

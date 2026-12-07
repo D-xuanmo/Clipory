@@ -53,7 +53,8 @@ func stop() {
     if let p=child, p.isRunning {p.terminate();p.waitUntilExit()}
     child=nil
 }
-func show(_ height:CGFloat) throws -> CGRect {
+func show() throws -> CGRect {
+    let height: CGFloat = 300
     if frame()?.height == height {
         key(49,flags:[.maskAlternate]);try wait("shortcut hid panel"){frame()==nil}
     }
@@ -69,20 +70,20 @@ func test() throws {
     defer { stop(); try? FileManager.default.removeItem(at:root) }
     try wait("active receiver") { receiverIsActive() }
     try start()
-    let r=try show(300)
-    let point=CGPoint(x:r.midX,y:r.minY+8)
+    let r=try show()
+    let point=CGPoint(x:r.midX,y:r.minY+2)
     mouse(.leftMouseDown,point)
     for delta in stride(from:8,through:64,by:8){mouse(.leftMouseDragged,CGPoint(x:point.x,y:point.y-CGFloat(delta)))}
     mouse(.leftMouseUp,CGPoint(x:point.x,y:point.y-64))
-    try wait("dragged height 364"){frame()?.height==364}
     pause(0.2)
+    guard frame() == r else { throw Failure("dragging the top edge changed the panel bounds") }
     key(53);try wait("Escape to hide"){frame()==nil}
     stop();try start()
-    let restored=try show(364)
+    let restored=try show()
     let outside=CGPoint(x:restored.midX,y:restored.minY-32)
     mouse(.leftMouseDown,outside);mouse(.leftMouseUp,outside)
     try wait("blur to hide"){frame()==nil}
-    print("PASS: global shortcut, drag 300 -> 364, Esc, restart -> 364, outside click hid panel")
+    print("PASS: global shortcut, fixed panel size, Escape, restart and outside click")
 
 }
 final class Receiver:NSObject,NSApplicationDelegate {

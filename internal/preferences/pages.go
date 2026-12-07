@@ -54,7 +54,10 @@ func (w *Window) general(c *ui.Context) {
 		}
 	})
 	w.choice(c, "general.enter_action", "回车行为", option{"paste", "粘贴到前台应用"}, option{"copy", "仅复制"})
-	w.choice(c, "general.position", "面板位置", option{"bottom", "屏幕底部 · 全宽"}, option{"center", "屏幕居中"}, option{"cursor", "跟随光标"})
+	w.choice(c, "general.position", "面板位置", option{"bottom", "屏幕底部"}, option{"center", "屏幕居中"}, option{"cursor", "跟随光标"})
+	w.choice(c, "appearance.theme", "主题", option{"dark", "深色"}, option{"light", "浅色"}, option{"auto", "跟随系统"})
+	w.toggle(c, "appearance.show_source", "显示来源应用")
+	w.toggle(c, "appearance.vibrancy", "毛玻璃背景")
 }
 
 func accelerator(e ui.InputEvent) string {
@@ -128,7 +131,7 @@ func (w *Window) privacy(c *ui.Context) {
 			const format = "每行一个应用名、Bundle ID 或完整路径"
 			ui.TextArea(c, &w.ignored).Label("忽略应用名单").Placeholder(format).Description(format).FillWidth().Height(78)
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-				ui.Text(c, "名单非空时也会忽略未知来源").FontSize(14).Grow(1).MinWidth(0)
+				ui.Text(c, "名单非空时也会忽略无法确认来源的内容").FontSize(14).Grow(1).MinWidth(0)
 				if ui.Button(c, "保存名单").Clicked() {
 					w.save("privacy.ignored_apps", strings.TrimSpace(w.ignored))
 					if w.message == "" {
@@ -155,19 +158,6 @@ func (w *Window) privacy(c *ui.Context) {
 			})
 		}
 	})
-}
-
-func (w *Window) appearance(c *ui.Context) {
-	w.choice(c, "appearance.theme", "主题", option{"dark", "深色"}, option{"light", "浅色"}, option{"auto", "跟随系统"})
-	w.choice(c, "appearance.card_width", "卡片尺寸", option{"196", "紧凑 · 196"}, option{"232", "标准 · 232"}, option{"280", "宽松 · 280"})
-	heightOptions := []option{{"240", "矮 · 240"}, {"300", "标准 · 300"}, {"380", "高 · 380"}}
-	h := w.values["appearance.panel_height"]
-	if h != "240" && h != "300" && h != "380" {
-		heightOptions = append(heightOptions, option{h, "自定义 · " + h})
-	}
-	w.choice(c, "appearance.panel_height", "面板高度", heightOptions...)
-	w.toggle(c, "appearance.show_source", "显示来源应用")
-	w.toggle(c, "appearance.vibrancy", "毛玻璃背景")
 }
 
 func (w *Window) tabManagement(c *ui.Context) {

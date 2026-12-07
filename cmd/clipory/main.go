@@ -201,7 +201,7 @@ func panelProbe(mode string, pid int, marker string) error {
 	b := picker.Window.Bounds()
 	var visible bool
 	mygo.RunOnMain(func() { visible = visibleOnDesktop(picker.Window) })
-	if !visible || b.Width != display.Width || b.X != display.X || b.Y+b.Height != display.Y+display.Height || b.Height != 300 {
+	if !visible || b.Width != display.Width-2*ui.SpaceM || b.X != display.X+ui.SpaceM || b.Y+b.Height != display.Y+display.Height-ui.SpaceM || b.Height != ui.PanelHeight {
 		return fmt.Errorf("panel visible=%t frame=%+v display=%+v", visible, b, display)
 	}
 	fmt.Printf("M2 ready: frame=%+v display=%+v target=%d keyWindow=%t\n", b, display, pid, picker.Window.IsFocused())

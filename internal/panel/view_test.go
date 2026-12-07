@@ -32,14 +32,21 @@ func TestTabWorkflow(t *testing.T) {
 	latest, err := db.Capture(ctx, core.Sample{Text: "第二条", Source: core.Source{App: "Finder"}}, "", now)
 	check(err)
 	check(db.AddToTab(ctx, store.FavoriteTab, id))
-	p := &Panel{db: db, dir: dir, visible: true, tab: store.HistoryTab, cardWidth: d.CardWidth, showSource: true, colors: d.Dark, scroll: map[int64]*ui.ScrollState{}, images: map[string]*ui.Bitmap{}, screen: mygo.Rectangle{Width: 1200, Height: 900}}
+	p := &Panel{db: db, dir: dir, visible: true, tab: store.HistoryTab, showSource: true, colors: d.Dark, scroll: map[int64]*ui.ScrollState{}, images: map[string]*ui.Bitmap{}, screen: mygo.Rectangle{Width: 1200, Height: 900}}
 	opened := 0
 	p.OpenSettings = func() { opened++ }
 	p.refresh()
-	tt := ui.NewTester(p.view, 1200, 300)
+	bounds := p.bounds()
+	if bounds.X != d.SpaceM || bounds.Width != p.screen.Width-2*d.SpaceM || bounds.Y+bounds.Height != p.screen.Height-d.SpaceM {
+		t.Fatalf("unexpected bottom panel bounds: %+v", bounds)
+	}
+	tt := ui.NewTester(p.view, bounds.Width, bounds.Height)
 	gear, found := tt.Find("设置")
 	if !found || gear.W < 40 || gear.H < 40 {
 		t.Fatalf("settings target too small: %+v", gear)
+	}
+	if gear.Y < d.SpaceM {
+		t.Fatalf("toolbar needs top padding: settings button at y=%v", gear.Y)
 	}
 	check(tt.Click("设置"))
 	if opened != 1 || p.visible {
@@ -171,9 +178,10 @@ func TestTabScrollAndSelection(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	p := &Panel{db: db, dir: dir, visible: true, tab: store.HistoryTab, cardWidth: d.CardWidth, showSource: true, colors: d.Dark, scroll: map[int64]*ui.ScrollState{}, images: map[string]*ui.Bitmap{}, screen: mygo.Rectangle{Width: 1000, Height: 900}}
+	p := &Panel{db: db, dir: dir, visible: true, tab: store.HistoryTab, showSource: true, colors: d.Dark, scroll: map[int64]*ui.ScrollState{}, images: map[string]*ui.Bitmap{}, screen: mygo.Rectangle{Width: 1000, Height: 900}}
 	p.refresh()
-	tt := ui.NewTester(p.view, p.screen.Width, d.PanelHeight)
+	bounds := p.bounds()
+	tt := ui.NewTester(p.view, bounds.Width, bounds.Height)
 	rect, ok := tt.Find("项目记录 16")
 	if !ok {
 		t.Fatalf("missing second card: %v", tt.Texts())

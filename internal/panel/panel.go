@@ -10,7 +10,6 @@ import (
 	"math"
 	"runtime"
 	"slices"
-	"strconv"
 	"time"
 
 	"github.com/D-xuanmo/Clipory/internal/clipboard"
@@ -33,18 +32,15 @@ type Panel struct {
 	foreground                    func() int
 	target                        int
 	targetWindow                  uintptr
-	dragOriginY, dragHeight       int
 	shortcut                      string
 	shortcutAttempted, registered bool
 	colors                        design.Palette
-	cardWidth                     int
 	showSource, glass             bool
 	copyOnEnter                   bool
 	placement                     string
 	cursor                        mygo.Point
-	height                        int
 	screen                        mygo.Rectangle
-	visible, quitting, dragging   bool
+	visible, quitting             bool
 	generation                    uint64
 	query                         string
 	history                       store.PanelHistory
@@ -99,23 +95,12 @@ func (p *Panel) Register() error {
 // previous shortcut registered until the replacement has been acquired.
 func (p *Panel) ApplyPreferences() error {
 	values := make(map[string]string)
-	for _, key := range []string{"hotkey.toggle", "general.position", "general.enter_action", "appearance.theme", "appearance.card_width", "appearance.panel_height", "appearance.show_source", "appearance.vibrancy"} {
+	for _, key := range []string{"hotkey.toggle", "general.position", "general.enter_action", "appearance.theme", "appearance.show_source", "appearance.vibrancy"} {
 		value, err := p.db.Setting(ctx, key)
 		if err != nil {
 			return fmt.Errorf("%s: %w", key, err)
 		}
 		values[key] = value
-	}
-	height, err := strconv.Atoi(values["appearance.panel_height"])
-	if err != nil {
-		return err
-	}
-	width, err := strconv.Atoi(values["appearance.card_width"])
-	if err != nil {
-		return err
-	}
-	if width != 196 && width != design.CardWidth && width != 280 {
-		return fmt.Errorf("不支持的卡片宽度：%d", width)
 	}
 	newShortcut := values["hotkey.toggle"]
 	if p.shortcutAttempted && (!p.registered || newShortcut != p.shortcut) {
@@ -128,7 +113,6 @@ func (p *Panel) ApplyPreferences() error {
 		p.registered = true
 	}
 	p.shortcut = newShortcut
-	p.height, p.cardWidth = height, width
 	p.placement = values["general.position"]
 	p.copyOnEnter = values["general.enter_action"] == "copy"
 	p.showSource = values["appearance.show_source"] == "true"
@@ -149,7 +133,6 @@ func (p *Panel) ApplyPreferences() error {
 	}
 	p.Window.SetVibrancy(material)
 	if p.visible {
-		p.height = p.clampHeight(p.height)
 		p.Window.SetBounds(p.bounds())
 		shape(p.Window)
 		p.refresh()
@@ -195,25 +178,28 @@ func (p *Panel) Show() {
 	p.targetWindow = foregroundWindow()
 	p.cursor = mygo.Screen.CursorScreenPoint()
 	p.screen = mygo.Screen.DisplayNearestPoint(p.cursor).Bounds
-	p.height = p.clampHeight(p.height)
 	p.visible = true
 	p.refresh()
 	p.animate(true, nil)
 }
-func (p *Panel) clampHeight(h int) int {
-	cap := min(design.PanelMaxHeight, max(1, p.screen.Height))
-	return min(cap, max(design.PanelMinHeight, h))
-}
 func (p *Panel) bounds() mygo.Rectangle {
-	b := mygo.Rectangle{X: p.screen.X, Y: p.screen.Y + p.screen.Height - p.height, Width: p.screen.Width, Height: p.height}
+	area := p.screen
+	marginX := min(design.SpaceM, max(0, (area.Width-1)/2))
+	marginY := min(design.SpaceM, max(0, (area.Height-1)/2))
+	area.X += marginX
+	area.Y += marginY
+	area.Width -= 2 * marginX
+	area.Height -= 2 * marginY
+	height := min(design.PanelHeight, area.Height)
+	b := mygo.Rectangle{X: area.X, Y: area.Y + area.Height - height, Width: area.Width, Height: height}
 	switch p.placement {
 	case "center", "cursor":
-		b.Width = min(p.screen.Width, 4*(p.cardWidth+design.CardGap)+design.SpaceL)
-		b.X = p.screen.X + (p.screen.Width-b.Width)/2
-		b.Y = p.screen.Y + (p.screen.Height-b.Height)/2
+		b.Width = min(area.Width, 4*(design.CardWidth+design.CardGap)+design.SpaceL)
+		b.X = area.X + (area.Width-b.Width)/2
+		b.Y = area.Y + (area.Height-b.Height)/2
 		if p.placement == "cursor" {
-			b.X = max(p.screen.X, min(p.cursor.X-b.Width/2, p.screen.X+p.screen.Width-b.Width))
-			b.Y = max(p.screen.Y, min(p.cursor.Y+design.SpaceS, p.screen.Y+p.screen.Height-b.Height))
+			b.X = max(area.X, min(p.cursor.X-b.Width/2, area.X+area.Width-b.Width))
+			b.Y = max(area.Y, min(p.cursor.Y+design.SpaceS, area.Y+area.Height-b.Height))
 		}
 	}
 	return b
@@ -227,7 +213,6 @@ func (p *Panel) hide(after func()) {
 	p.editID = 0
 	p.previewOpen = false
 	p.confirmOpen = false
-	p.dragging = false
 	if p.Window != nil {
 		p.animate(false, after)
 	}
@@ -343,9 +328,9 @@ func (p *Panel) choose(i int) {
 	i = (i%len(cards) + len(cards)) % len(cards)
 	p.selected = cards[i].ID
 	pos := p.position()
-	left := float32(i * (p.cardWidth + design.CardGap))
+	left := float32(i * (design.CardWidth + design.CardGap))
 	pos.X = min(pos.X, left)
-	pos.X = max(pos.X, left+float32(p.cardWidth)-float32(p.bounds().Width-2*design.SpaceL))
+	pos.X = max(pos.X, left+design.CardWidth-float32(p.bounds().Width-2*design.SpaceL))
 }
 func (p *Panel) write(id int64, paste bool) {
 	if id == 0 || !p.visible {

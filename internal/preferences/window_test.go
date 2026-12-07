@@ -20,7 +20,7 @@ func TestSettingsControls(t *testing.T) {
 	w.checks = make(map[string]*bool)
 	w.selections = make(map[string]*string)
 	w.loaded = true
-	tt := ui.NewTester(w.view, 750, 535)
+	tt := ui.NewTester(w.view, 720, 500)
 	if tt.HasText("粘贴后自动关闭") {
 		t.Fatal("general settings still offers the retired paste option")
 	}
@@ -49,13 +49,28 @@ func TestSettingsControls(t *testing.T) {
 	click("录制全局热键")
 	tt.Key(ui.Ctrl|ui.Alt, ui.KeyJ)
 	want("hotkey.toggle", "Ctrl+Alt+J")
-	click("外观")
+	lastY := float32(-1)
+	for _, name := range []string{"通用", "Tab 管理", "历史", "隐私", "关于"} {
+		button, ok := tt.AccessByRole(ui.RoleButton, name)
+		if !ok || button.Bounds.Y <= lastY {
+			t.Fatalf("sidebar item %q missing or out of order", name)
+		}
+		lastY = button.Bounds.Y
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, "外观"); ok {
+		t.Fatal("appearance still has its own sidebar item")
+	}
+	if tt.HasText("卡片尺寸") || tt.HasText("面板高度") {
+		t.Fatal("general settings still shows size controls")
+	}
 	control(ui.RoleSwitch, "显示来源应用")
 	want("appearance.show_source", "false")
-	control(ui.RolePopUpButton, "卡片尺寸")
+	control(ui.RoleSwitch, "毛玻璃背景")
+	want("appearance.vibrancy", "false")
+	control(ui.RolePopUpButton, "主题")
 	tt.Key(0, ui.KeyEnd)
 	tt.Key(0, ui.KeyEnter)
-	want("appearance.card_width", "280")
+	want("appearance.theme", "auto")
 	click("Tab 管理")
 	click("新分区名称")
 	tt.Type("工作")
@@ -76,7 +91,7 @@ func TestSettingsControls(t *testing.T) {
 	click("隐私")
 	control(ui.RoleSwitch, "暂停记录")
 	want("privacy.paused", "true")
-	click("历史与存储")
+	click("历史")
 	if !tt.HasText("当前占用") {
 		t.Fatal("storage page missing")
 	}

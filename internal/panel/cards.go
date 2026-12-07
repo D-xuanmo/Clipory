@@ -100,7 +100,7 @@ func groupName(card *store.Card, now time.Time) string {
 	return "更早"
 }
 func (p *Panel) card(c *ui.Context, card *store.Card) {
-	tile := ui.Column(c.Key(card.ID)).Label(kinds[card.Kind]+"卡片").Size(float32(p.cardWidth), d.CardHeight).Shrink(0).Radius(d.RadiusL).Padding(d.SpaceM).Gap(d.SpaceS).Background(ui.Hex(p.colors.Surface2)).Border(1, ui.Hex(p.colors.Border))
+	tile := ui.Column(c.Key(card.ID)).Label(kinds[card.Kind]+"卡片").Size(d.CardWidth, d.CardHeight).Shrink(0).Radius(d.RadiusL).Padding(d.SpaceM).Gap(d.SpaceS).Background(ui.Hex(p.colors.Surface2)).Border(1, ui.Hex(p.colors.Border))
 	hover := tile.Hovered()
 	selected := card.ID == p.selected
 	if hover {

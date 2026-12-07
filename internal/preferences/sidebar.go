@@ -13,23 +13,21 @@ type settingsPage int
 
 const (
 	generalPage settingsPage = iota
+	tabsPage
 	historyPage
 	privacyPage
-	appearancePage
 	aboutPage
-	tabsPage
 )
 
 var pages = [...]struct {
 	name, tile string
 	icon       *ui.SVG
 }{
-	generalPage:    {"通用", "#0B84FF", sidebarIcon("M3 7h8m6 0h4M3 17h3m6 0h9 M17 7a3 3 0 1 1-6 0 3 3 0 1 1 6 0 M12 17a3 3 0 1 1-6 0 3 3 0 1 1 6 0")},
-	historyPage:    {"历史与存储", "#40C8E0", sidebarIcon("M3 5v5h5 M3.3 10a9 9 0 1 1 1.4 7.2 M12 7v5l3.5 2")},
-	privacyPage:    {"隐私", "#31D158", sidebarIcon("M12 3l8 3v6c0 4.6-4.2 7.7-8 9.4C8.2 19.7 4 16.6 4 12V6z M8.5 12l2.4 2.5 4.8-5")},
-	appearancePage: {"外观", "#BF5AF2", sidebarIcon("M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M12 3v18 M15 5v14 M18 7v10")},
-	aboutPage:      {"关于", "#5E5CE6", sidebarIcon("M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M12 11v6 M12 7v.5")},
-	tabsPage:       {"Tab 管理", "#FF9F0B", sidebarIcon("M3 7a2 2 0 0 1 2-2h5l2.3 2.5H19a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z")},
+	generalPage: {"通用", "#0B84FF", sidebarIcon("M3 7h8m6 0h4M3 17h3m6 0h9 M17 7a3 3 0 1 1-6 0 3 3 0 1 1 6 0 M12 17a3 3 0 1 1-6 0 3 3 0 1 1 6 0")},
+	tabsPage:    {"Tab 管理", "#FF9F0B", sidebarIcon("M3 7a2 2 0 0 1 2-2h5l2.3 2.5H19a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z")},
+	historyPage: {"历史", "#40C8E0", sidebarIcon("M3 5v5h5 M3.3 10a9 9 0 1 1 1.4 7.2 M12 7v5l3.5 2")},
+	privacyPage: {"隐私", "#31D158", sidebarIcon("M12 3l8 3v6c0 4.6-4.2 7.7-8 9.4C8.2 19.7 4 16.6 4 12V6z M8.5 12l2.4 2.5 4.8-5")},
+	aboutPage:   {"关于", "#5E5CE6", sidebarIcon("M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M12 11v6 M12 7v.5")},
 }
 
 func (w *Window) sidebar(c *ui.Context, pal design.Palette) {

@@ -28,15 +28,14 @@ func (p *Panel) view(c *ui.Context) {
 	if p.glass {
 		surface = surface.Alpha(d.SurfaceOpacity)
 	}
-	root := ui.Column(c).Fill().Radius(d.PanelTopRadius, d.PanelTopRadius, 0, 0).Clip().Background(surface).TextColor(ui.Hex(p.colors.Text)).FontSize(d.FontBody)
+	root := ui.Column(c).Fill().Radius(d.RadiusL).Clip().PaddingTop(d.SpaceM).Background(surface).TextColor(ui.Hex(p.colors.Text)).FontSize(d.FontBody)
 	root.Children(func() {
-		p.grip(c)
 		content := func() {
 			p.toolbar(c, w)
 			p.strip(c, w)
 		}
 		const minContent = 2*d.SpaceXL + d.SpaceL + d.SpaceXS + d.CardHeight
-		if h < minContent+d.GripArea {
+		if h < d.SpaceM+minContent {
 			ui.Scroll(c.Key("compact")).Grow(1).Children(func() { ui.Column(c).FillWidth().MinHeight(minContent).Children(content) })
 		} else {
 			ui.Column(c).Grow(1).Children(content)
@@ -116,32 +115,6 @@ func (p *Panel) navigate(k ui.Key) bool {
 		return false
 	}
 	return true
-}
-func (p *Panel) grip(c *ui.Context) {
-	grip := ui.Box(c).FillWidth().Height(d.GripArea).Shrink(0).Center().Cursor(ui.CursorResizeNS).Label("调整面板高度")
-	color := p.colors.BorderStrong
-	if grip.Hovered() {
-		color = p.colors.Accent
-	}
-	grip.Children(func() { ui.Box(c).Size(d.GripWidth, d.GripHeight).Radius(d.RadiusPill).Background(ui.Hex(color)) })
-	if _, _, down := grip.Dragged(); down && p.visible {
-		ptr := mygo.Screen.CursorScreenPoint()
-		if !p.dragging {
-			p.dragging = true
-			p.dragOriginY, p.dragHeight = ptr.Y, p.height
-			p.generation++
-			p.Window.SetOpacity(1)
-		}
-		next := p.clampHeight(p.dragHeight + p.dragOriginY - ptr.Y)
-		if p.height != next {
-			p.height = next
-			p.Window.SetBounds(p.bounds())
-			shape(p.Window)
-		}
-	} else if p.dragging {
-		p.dragging = false
-		p.report(p.db.SetSetting(ctx, "appearance.panel_height", strconv.Itoa(p.height)))
-	}
 }
 
 var settingsIcon = glyph("none", "M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-2.7 1.1V21a2 2 0 1 1-4 0v-.1A1.6 1.6 0 0 0 7.5 19.4l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1A1.6 1.6 0 0 0 3 15H3a2 2 0 1 1 0-4h.1A1.6 1.6 0 0 0 4.6 8.5l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1A1.6 1.6 0 0 0 10 4.6V4a2 2 0 1 1 4 0v.1a1.6 1.6 0 0 0 2.5 1.4l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0 1.1 2.7H21a2 2 0 1 1 0 4h-.1a1.6 1.6 0 0 0-1.5 1Z")
@@ -266,7 +239,7 @@ func (p *Panel) strip(c *ui.Context, w float32) {
 		return
 	}
 	pos := p.position()
-	stride := p.cardWidth + d.CardGap
+	const stride = d.CardWidth + d.CardGap
 	// Leave spacers for offscreen records; scrolling never creates a view or
 	// decodes a thumbnail for the entire history.
 	first := max(0, min(len(cards)-1, int(pos.X/float32(stride))-3))
@@ -287,7 +260,7 @@ func (p *Panel) strip(c *ui.Context, w float32) {
 			for i := first; i < end; i++ {
 				group := groupName(cards[i], c.Now())
 				firstInGroup := i == 0 || group != groupName(cards[i-1], c.Now())
-				ui.Column(c.Key(cards[i].ID)).Width(float32(p.cardWidth)).Shrink(0).Gap(d.SpaceXS).Children(func() {
+				ui.Column(c.Key(cards[i].ID)).Width(d.CardWidth).Shrink(0).Gap(d.SpaceXS).Children(func() {
 					if firstInGroup {
 						ui.Text(c, group).Height(d.SpaceL).FontSize(d.FontCaption).TextColor(ui.Hex(p.colors.Text2))
 					} else {

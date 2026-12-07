@@ -8,9 +8,6 @@ import (
 
 const (
 	PanelHeight     = 300
-	PanelMinHeight  = 220
-	PanelMaxHeight  = 420
-	PanelTopRadius  = 14
 	SurfaceOpacity  = .92
 	BlurRadius      = 28
 	Saturation      = 1.4
@@ -60,9 +57,6 @@ var Light = Palette{
 }
 
 const (
-	GripWidth           = 44
-	GripHeight          = 4
-	GripArea            = 16
 	SearchMaxWidth      = 420
 	SearchWidthFraction = .46
 	SourceIconSize      = 20
