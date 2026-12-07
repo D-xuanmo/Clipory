@@ -1,16 +1,210 @@
 package panel
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"image"
+	"image/color"
+	"image/draw"
+	"image/png"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
 	"github.com/D-xuanmo/Clipory/internal/core"
 	"github.com/D-xuanmo/Clipory/internal/store"
 	d "github.com/D-xuanmo/Clipory/internal/ui"
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
-	"testing"
-	"time"
 )
+
+func TestImageCardDisplaysWholeImage(t *testing.T) {
+	dir := t.TempDir()
+	db, err := store.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	img := image.NewRGBA(image.Rect(0, 0, 96, 288))
+	top := color.RGBA{R: 255, A: 255}
+	bottom := color.RGBA{B: 255, A: 255}
+	// Use different colors at the edges so a center crop cannot pass.
+	draw.Draw(img, image.Rect(0, 0, 96, 48), image.NewUniform(top), image.Point{}, draw.Src)
+	draw.Draw(img, image.Rect(0, 48, 96, 240), image.NewUniform(color.RGBA{G: 255, A: 255}), image.Point{}, draw.Src)
+	draw.Draw(img, image.Rect(0, 240, 96, 288), image.NewUniform(bottom), image.Point{}, draw.Src)
+	var raw bytes.Buffer
+	if err := png.Encode(&raw, img); err != nil {
+		t.Fatal(err)
+	}
+	photoDir := dir
+	for len([]rune(photoDir)) < 520 {
+		photoDir = filepath.Join(photoDir, strings.Repeat("a", 80))
+	}
+	if err := os.MkdirAll(photoDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(photoDir, "测试 photo.PNG")
+	if err := os.WriteFile(path, raw.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	shortPath := filepath.Join(dir, "图片.png")
+	if err := os.WriteFile(shortPath, raw.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	data, err := transfer.FileData(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := data.Files()
+	if err != nil {
+		t.Fatal(err)
+	}
+	urls, err := data.URLs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, label string
+		sample      core.Sample
+	}{
+		{"pixels", "图片卡片", core.Sample{PNG: raw.Bytes()}},
+		{"file", "文件卡片", core.Sample{Files: []string{shortPath}}},
+		{"file with clipboard pixels and inaccessible original", "文件卡片", core.Sample{Files: []string{filepath.Join(dir, "unavailable.png")}, PNG: raw.Bytes()}},
+		{"long file path", "文件卡片", core.Sample{Files: files}},
+		{"pathname", "文本卡片", core.Sample{Text: path}},
+		{"file URI", "文本卡片", core.Sample{Text: urls[0]}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id, err := db.Capture(ctx, tc.sample, "", time.Now())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.DeleteClip(ctx, id)
+			p := &Panel{db: db, dir: dir, visible: true, tab: store.HistoryTab, showSource: true, colors: d.Dark, scroll: map[int64]*ui.ScrollState{}, images: map[string]*ui.Bitmap{}, screen: mygo.Rectangle{Width: 1000, Height: 900}}
+			p.refresh()
+			bounds := p.bounds()
+			tt := ui.NewTester(p.view, bounds.Width, bounds.Height)
+			card, ok := tt.Find(tc.label)
+			if !ok {
+				t.Fatalf("missing %s: %v", tc.label, tt.Texts())
+			}
+			if tc.label != "图片卡片" {
+				until := time.Now().Add(3 * time.Second)
+				for {
+					if _, ok := tt.Find("图片文件缩略图"); ok {
+						break
+					}
+					if time.Now().After(until) {
+						t.Fatalf("file preview missing: %v", tt.Texts())
+					}
+					time.Sleep(5 * time.Millisecond)
+					tt.Frame()
+				}
+			}
+			frame := tt.Image()
+			x := int(card.X + card.W/2)
+			foundTop, foundBottom := false, false
+			for y := int(card.Y); y < int(card.Y+card.H); y++ {
+				pixel := frame.RGBAAt(x, y)
+				foundTop = foundTop || pixel == top
+				foundBottom = foundBottom || pixel == bottom
+			}
+			if !foundTop || !foundBottom {
+				t.Fatalf("image edges visible in the card: top=%t bottom=%t", foundTop, foundBottom)
+			}
+		})
+	}
+}
+
+func TestCachedPixelsOnExistingFileCard(t *testing.T) {
+	dir := t.TempDir()
+	db, err := store.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	original := filepath.Join(dir, "unavailable.png")
+	now := time.Now()
+	sample := core.Sample{Files: []string{original}}
+	id, err := db.Capture(ctx, sample, "", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := db.Clip(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &Panel{db: db, dir: dir, visible: true, tab: store.HistoryTab, colors: d.Dark, scroll: map[int64]*ui.ScrollState{}, images: map[string]*ui.Bitmap{}, screen: mygo.Rectangle{Width: 1000, Height: 900}}
+	p.refresh()
+	bounds := p.bounds()
+	tt := ui.NewTester(p.view, bounds.Width, bounds.Height)
+	waitFor := func(label string) {
+		t.Helper()
+		for until := time.Now().Add(3 * time.Second); time.Now().Before(until); {
+			tt.Frame()
+			if _, ok := tt.Find(label); ok {
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		t.Fatalf("missing %q: %v", label, tt.Texts())
+	}
+	waitFor("找不到原图")
+	var raw bytes.Buffer
+	if err := png.Encode(&raw, image.NewGray(image.Rect(0, 0, 32, 32))); err != nil {
+		t.Fatal(err)
+	}
+	sample.PNG = raw.Bytes()
+	if updated, err := db.Capture(ctx, sample, "", now.Add(time.Millisecond)); err != nil || updated != id {
+		t.Fatalf("recapture returned %d, %v", updated, err)
+	}
+	if err := db.Clean(ctx); err != nil {
+		t.Fatal(err)
+	}
+	after, err := db.Clip(ctx, id)
+	if err != nil || after.Content != before.Content || after.Hash != before.Hash || after.Kind != "files" || store.FilePreview(after.Meta) == "" {
+		t.Fatalf("recaptured record: %+v, error %v", after, err)
+	}
+	p.refresh()
+	waitFor("图片文件缩略图")
+	if err := db.ClearHistory(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, store.FilePreview(after.Meta))); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("orphaned preview after clearing history: %v", err)
+	}
+}
+
+func TestUnreadableImageShowsOnlyPermissionMessage(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "private.png")
+	if err := os.WriteFile(path, []byte("test"), 0000); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.ReadFile(path); !errors.Is(err, os.ErrPermission) {
+		t.Skip("test filesystem allows reading a mode-000 file")
+	}
+	p := &Panel{dir: dir, colors: d.Dark}
+	card := &store.Card{ID: 1, Kind: "text", Bytes: len(path)}
+	for _, preview := range []bool{false, true} {
+		tt := ui.NewTester(func(c *ui.Context) { p.body(c, card, path, preview) }, d.CardWidth, d.CardHeight)
+		for until := time.Now().Add(3 * time.Second); time.Now().Before(until); {
+			tt.Frame()
+			if _, ok := tt.Find("没有权限读取原图"); ok {
+				break
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		if got := tt.Texts(); len(got) != 1 || got[0] != "没有权限读取原图" {
+			t.Fatalf("preview=%t image body: %v", preview, got)
+		}
+	}
+}
 
 // Exercise the released view's controls and menus against a real M1 database.
 func TestTabWorkflow(t *testing.T) {
@@ -125,6 +319,9 @@ func TestTabWorkflow(t *testing.T) {
 	absent("项目")
 	check(tt.RightClick("周会记录"))
 	check(tt.ChooseMenuItem("预览"))
+	absent("文本预览")
+	picker := tt
+	tt = ui.NewTester(p.previewView, d.PreviewWidth, d.PreviewBodyHeight+6*d.SpaceL)
 	want("文本预览")
 	want("已收藏")
 	if err := tt.Click("取消收藏"); err != nil {
@@ -136,6 +333,7 @@ func TestTabWorkflow(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyEscape)
 	absent("文本预览")
+	tt = picker
 	if _, err := db.CreateTab(ctx, " 收藏 "); err == nil {
 		t.Fatal("allowed duplicate built-in name")
 	}
@@ -224,7 +422,8 @@ func TestTabScrollAndSelection(t *testing.T) {
 	if !p.previewOpen {
 		t.Fatal("Space did not open preview")
 	}
-	tt.Key(0, ui.KeyEscape)
+	ui.NewTester(p.previewView, d.PreviewWidth, d.PreviewBodyHeight).Key(0, ui.KeyEscape)
+	tt.Frame() // The popup invalidates the picker when focus returns.
 	for range 8 {
 		tt.Key(0, ui.KeyRight)
 	}

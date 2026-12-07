@@ -50,11 +50,13 @@ type Panel struct {
 	editID                        int64 // -1 creates, positive renames
 	editName                      string
 	focusEditor                   bool
+	previewWindow                 *mygo.Window
 	previewOpen, confirmOpen      bool
 	preview                       store.Card
 	previewText                   string
 	previewCreated                time.Time
 	previewBytes                  int
+	quickLook                     quickLook
 	deleteTab, deleteClip         int64
 	notice                        string
 	noticeUntil                   time.Time
@@ -70,9 +72,9 @@ func New(db *store.Store, dir string, m *clipboard.Monitor, foreground func() in
 		p.Window.Destroy()
 		return nil, err
 	}
-	dismiss := func() { p.hide(nil) }
-	p.Window.OnBlur(dismiss)
-	watchOutsideClicks(p.Window, dismiss)
+	p.Window.OnBlur(p.checkWindowFocus)
+	p.Window.OnClosed(p.quickLook.close)
+	watchOutsideClicks(p, func() { p.hide(nil) })
 	p.Window.OnClose(func(e *mygo.CloseEvent) {
 		if !p.quitting {
 			e.PreventDefault()
@@ -142,6 +144,7 @@ func (p *Panel) ApplyPreferences() error {
 }
 func (p *Panel) Shutdown() {
 	p.quitting = true
+	p.quickLook.close()
 	p.generation++
 	if p.registered {
 		mygo.GlobalShortcut.Unregister(p.shortcut)
@@ -204,6 +207,21 @@ func (p *Panel) bounds() mygo.Rectangle {
 	}
 	return b
 }
+
+// AppKit and Win32 send blur before focus has reached the other window.
+func (p *Panel) checkWindowFocus() {
+	p.Window.Update(func() {
+		if !p.visible || p.quitting || (p.previewOpen && p.previewWindow != nil && p.previewWindow.IsFocused()) {
+			return
+		}
+		if p.Window.IsFocused() {
+			p.closePreview()
+		} else {
+			p.hide(nil)
+		}
+	})
+}
+
 func (p *Panel) hide(after func()) {
 	if !p.visible {
 		return
@@ -211,7 +229,7 @@ func (p *Panel) hide(after func()) {
 	p.visible = false
 	p.notice = ""
 	p.editID = 0
-	p.previewOpen = false
+	p.closePreview()
 	p.confirmOpen = false
 	if p.Window != nil {
 		p.animate(false, after)
@@ -377,6 +395,9 @@ func (p *Panel) changed(err error) {
 		return
 	}
 	p.refresh()
+	if p.previewOpen && p.Window != nil {
+		p.Window.Invalidate()
+	}
 }
 func (p *Panel) saveTab() {
 	var err error

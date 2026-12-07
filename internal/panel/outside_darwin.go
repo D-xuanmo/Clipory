@@ -4,12 +4,12 @@ import (
 	"log"
 
 	"github.com/ebitengine/purego/objc"
-	"github.com/egoist/mygo"
 )
 
 // A nonactivating NSPanel can stay key when another app, the Dock or the
 // menu bar receives a click. Observe button presses only while it is shown.
-func watchOutsideClicks(w *mygo.Window, dismiss func()) {
+func watchOutsideClicks(p *Panel, dismiss func()) {
+	w := p.Window
 	sel := objc.RegisterName
 	events := objc.ID(objc.GetClass("NSEvent"))
 	const mask = 1<<1 | 1<<3 | 1<<25 // left, right and other mouse down
@@ -29,7 +29,7 @@ func watchOutsideClicks(w *mygo.Window, dismiss func()) {
 		defer outsideApp.Release()
 		insideApp := objc.NewBlock(func(_ objc.Block, event objc.ID) objc.ID {
 			for win := event.Send(sel("window")); win != 0; win = win.Send(sel("parentWindow")) {
-				if win == panel {
+				if win == panel || (p.previewOpen && p.previewWindow != nil && win == objc.ID(p.previewWindow.NativeHandle())) {
 					return event
 				}
 			}

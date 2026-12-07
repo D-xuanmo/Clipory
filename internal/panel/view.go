@@ -41,14 +41,21 @@ func (p *Panel) view(c *ui.Context) {
 			ui.Column(c).Grow(1).Children(content)
 		}
 	})
-	p.dialogs(c, w, h)
+	if !p.previewOpen {
+		p.confirmDeletion(c)
+	}
+	p.showNotice(c)
+	if p.visible {
+		now := c.Now()
+		c.After(time.Minute - now.Sub(now.Truncate(time.Minute)))
+	}
+}
+
+func (p *Panel) showNotice(c *ui.Context) {
 	now := c.Now()
 	if p.notice != "" && p.noticeUntil.After(now) {
 		ui.Text(c, p.notice).Absolute().Right(d.SpaceL).Bottom(d.SpaceXXL).Padding(d.SpaceS, d.SpaceM).Radius(d.RadiusS).Background(ui.Hex(p.colors.Surface3)).TextColor(ui.Hex(p.colors.Text))
 		c.After(p.noticeUntil.Sub(now))
-	}
-	if p.visible {
-		c.After(time.Minute - now.Sub(now.Truncate(time.Minute)))
 	}
 }
 
@@ -73,7 +80,7 @@ func (p *Panel) keys(c *ui.Context) {
 			return
 		}
 	}
-	if !p.search.Focused(c) && c.Shortcut(0, ui.KeySpace) {
+	if !p.search.Focused(c) && c.Shortcut(0, ui.KeySpace) && !c.ShortcutRepeated() {
 		if i := p.index(); i >= 0 {
 			p.openPreview(p.cards()[i])
 		}

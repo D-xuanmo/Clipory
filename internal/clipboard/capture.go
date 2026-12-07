@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"slices"
@@ -143,7 +144,19 @@ func (m *Monitor) read() (capture, bool, error) {
 	if err != nil {
 		return s, false, err
 	}
-	if len(s.Files) == 0 {
+	if policy.SaveAttachments && len(s.Files) == 1 && core.IsImageFilename(s.Files[0]) && slices.Contains(formats, transfer.PNG) {
+		// Some applications offer both an image and a temporary file URL.
+		// Keep the file paste even if the optional pixel representation fails.
+		pixels, pixelErr := mygo.Clipboard.ReadFormat(transfer.PNG)
+		if errors.Is(pixelErr, mygo.ErrClipboardChanged) {
+			return s, false, pixelErr
+		}
+		if pixelErr != nil {
+			log.Printf("read clipboard image preview: %v", pixelErr)
+		} else if len(pixels) <= policy.MaxBytes {
+			s.PNG = pixels
+		}
+	} else if len(s.Files) == 0 {
 		switch {
 		case slices.Contains(formats, transfer.PNG):
 			s.PNG, err = mygo.Clipboard.ReadFormat(transfer.PNG)

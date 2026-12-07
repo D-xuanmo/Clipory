@@ -79,6 +79,14 @@ var codeLine = regexp.MustCompile(`(?m)^(?:[ \t]*(?:func|package|def|class|impor
 
 func IsColor(value string) bool { return colorValue.MatchString(strings.TrimSpace(value)) }
 
+func IsImageFilename(path string) bool {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".tif", ".tiff", ".heic", ".heif", ".avif":
+		return true
+	}
+	return false
+}
+
 func textKind(raw string) string {
 	s := strings.TrimSpace(raw)
 	if IsColor(s) {

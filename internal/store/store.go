@@ -2,11 +2,14 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	_ "embed"
 	"errors"
 	"fmt"
+	"image/png"
+	"log"
 	"runtime"
 	"strings"
 	"time"
@@ -114,6 +117,13 @@ func (s *Store) Capture(ctx context.Context, sample core.Sample, iconKey string,
 	}
 	if err != nil {
 		return 0, err
+	}
+	if c.Kind == "files" && len(sample.Files) == 1 && core.IsImageFilename(sample.Files[0]) && len(sample.PNG) > 0 && len(sample.PNG) <= policy.MaxBytes {
+		if _, decodeErr := png.DecodeConfig(bytes.NewReader(sample.PNG)); decodeErr != nil {
+			log.Printf("invalid clipboard image preview: %v", decodeErr)
+		} else if err := s.saveFilePreview(ctx, tx, id, sample.PNG); err != nil {
+			log.Printf("cache image preview for clip %d: %v", id, err)
+		}
 	}
 	removed, err := prune(ctx, tx, policy, at)
 	if err != nil {

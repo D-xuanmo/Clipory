@@ -13,6 +13,7 @@ import (
 	"github.com/D-xuanmo/Clipory/internal/core"
 	"github.com/D-xuanmo/Clipory/internal/store"
 	d "github.com/D-xuanmo/Clipory/internal/ui"
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -190,11 +191,60 @@ func (p *Panel) openPreview(card *store.Card) {
 		return
 	}
 	p.preview = *card
+	p.preview.Meta = record.Meta
 	p.previewText = record.Content
 	p.previewCreated = time.UnixMilli(record.CreatedAt).Local()
 	p.previewBytes = record.Bytes
 	p.previewOpen = true
+	if p.Window == nil {
+		return
+	}
+	if p.previewWindow == nil {
+		p.previewWindow = mygo.NewWindow(mygo.WindowOptions{
+			Title: "Clipory 预览", Parent: p.Window, Panel: true, Hidden: true,
+			Frameless: true, DisableResize: true, Width: d.PreviewWidth,
+			Height: d.PreviewBodyHeight + 6*d.SpaceL, Content: ui.View(p.previewView),
+		})
+		p.previewWindow.OnClose(func(e *mygo.CloseEvent) {
+			if !p.quitting {
+				e.PreventDefault()
+				p.closePreview()
+			}
+		})
+		p.previewWindow.OnBlur(func() {
+			if p.previewOpen {
+				p.checkWindowFocus()
+			}
+		})
+	}
+	if err := p.quickLook.show(p, record); err != nil {
+		p.report(fmt.Errorf("无法快速查看图片：%w", err))
+	}
+	work := mygo.Screen.DisplayMatching(p.bounds()).WorkArea
+	width := min(d.PreviewWidth, max(1, work.Width-2*d.SpaceM))
+	height := min(d.PreviewBodyHeight+6*d.SpaceL, max(1, work.Height-2*d.SpaceM))
+	p.previewWindow.SetBounds(mygo.Rectangle{X: work.X + (work.Width-width)/2, Y: work.Y + (work.Height-height)/2, Width: width, Height: height})
+	shape(p.previewWindow)
+	p.previewWindow.Show()
+	p.previewWindow.Invalidate()
 }
+
+func (p *Panel) closePreview() {
+	if !p.previewOpen {
+		return
+	}
+	p.previewOpen = false
+	p.confirmOpen = false
+	p.quickLook.clear()
+	if p.previewWindow != nil {
+		p.previewWindow.Hide()
+		if p.visible && !p.quitting {
+			p.Window.Focus()
+			p.Window.Invalidate()
+		}
+	}
+}
+
 func (p *Panel) cardMenu(m *ui.Menu, c *store.Card) {
 	if m.Item("粘贴").Chosen() {
 		p.write(c.ID, true)
@@ -221,8 +271,18 @@ func (p *Panel) cardMenu(m *ui.Menu, c *store.Card) {
 	}
 }
 func (p *Panel) body(c *ui.Context, card *store.Card, content string, preview bool) {
-	area := ui.Box(c).FillWidth().Grow(1).Clip()
+	area := ui.Box(c.Key(p.generation)).FillWidth().Grow(1).Clip()
 	area.Children(func() {
+		if result := p.fileImage(c, area, card, content, preview); result != nil {
+			if result.bitmap != nil {
+				ui.Image(c, result.bitmap).Label("图片文件缩略图").Fill().Radius(d.RadiusM).Clip().Fit(ui.Contain)
+			} else {
+				ui.Box(c).Fill().Center().Children(func() {
+					ui.Text(c, result.message).FontSize(d.FontSmall).TextColor(ui.Hex(p.colors.Text2))
+				})
+			}
+			return
+		}
 		switch card.Kind {
 		case "image":
 			var meta struct {
@@ -235,11 +295,7 @@ func (p *Panel) body(c *ui.Context, card *store.Card, content string, preview bo
 				path, side = card.Excerpt, d.PreviewWidth*2
 			}
 			if img := p.bitmap(path, side); img != nil {
-				fit := ui.Cover
-				if preview {
-					fit = ui.Contain
-				}
-				ui.Image(c, img).Fill().Radius(d.RadiusM).Clip().Fit(fit)
+				ui.Image(c, img).Fill().Radius(d.RadiusM).Clip().Fit(ui.Contain)
 				return
 			}
 			ui.Text(c, "图片无法读取").TextColor(ui.Hex(p.colors.Text2))
@@ -283,60 +339,74 @@ func (p *Panel) body(c *ui.Context, card *store.Card, content string, preview bo
 		}
 	})
 }
-func (p *Panel) dialogs(c *ui.Context, w, h float32) {
-	if p.previewOpen {
-		ui.DialogBase(c, &p.previewOpen, func(back, pane ui.Element) {
-			if !p.confirmOpen && c.Shortcut(0, ui.KeyEnter) {
-				p.write(p.preview.ID, true)
-				return
+func (p *Panel) previewView(c *ui.Context) {
+	if !p.previewOpen {
+		return
+	}
+	if !p.confirmOpen {
+		if c.Shortcut(0, ui.KeyEscape) || c.Shortcut(0, ui.KeySpace) && !c.ShortcutRepeated() {
+			p.closePreview()
+			return
+		}
+		if c.Shortcut(0, ui.KeyEnter) {
+			p.write(p.preview.ID, true)
+			return
+		}
+	}
+	ui.Column(c).Fill().Background(ui.Hex(p.colors.Surface)).TextColor(ui.Hex(p.colors.Text)).Padding(d.SpaceL).Gap(d.SpaceM).Children(func() {
+		ui.Row(c).AlignItems(ui.Center).Gap(d.SpaceS).Children(func() {
+			ui.Text(c, kinds[p.preview.Kind]+"预览").FontSize(d.FontTitle).TextColor(ui.Hex(p.colors.Text))
+			if p.showSource {
+				p.appIcon(c, &p.preview)
+				ui.Text(c, appName(p.preview.App)).Grow(1).SingleLine().TextColor(ui.Hex(p.colors.Text2))
 			}
-			back.Background(ui.Hex(p.colors.Background).Alpha(.65))
-			pane.Width(min(w-2*d.SpaceL, d.PreviewWidth)).Height(min(h-2*d.SpaceS, d.PreviewBodyHeight+5*d.SpaceL)).Radius(d.RadiusL).Background(ui.Hex(p.colors.Surface)).Padding(d.SpaceL).Gap(d.SpaceM)
-			ui.Row(c).AlignItems(ui.Center).Gap(d.SpaceS).Children(func() {
-				ui.Text(c, kinds[p.preview.Kind]+"预览").FontSize(d.FontTitle).TextColor(ui.Hex(p.colors.Text))
-				if p.showSource {
-					p.appIcon(c, &p.preview)
-					ui.Text(c, appName(p.preview.App)).Grow(1).SingleLine().TextColor(ui.Hex(p.colors.Text2))
-				}
-				if ui.Button(c, "×").Label("关闭预览").Clicked() {
-					p.previewOpen = false
-				}
-			})
+			if ui.Button(c, "×").Label("关闭预览").Clicked() {
+				p.closePreview()
+			}
+		})
+		if p.quickLook.NativeView() != 0 {
+			ui.NativeView(c, &p.quickLook).Label("图片快速查看").FillWidth().Grow(1).Radius(d.RadiusM).Clip()
+		} else {
 			p.body(c, &p.preview, p.previewText, true)
-			size := fmt.Sprintf("%d 字符", utf8.RuneCountInString(p.previewText))
-			if p.preview.Kind == "image" || p.preview.Kind == "files" {
-				size = fmt.Sprintf("%d 字节", p.previewBytes)
-			}
-			status := "普通记录"
-			if p.preview.Tabs[store.FavoriteTab] {
-				status = "已收藏"
-			}
-			ui.Text(c, fmt.Sprintf("复制时间 %s · %s · %s", p.previewCreated.Format("2006-01-02 15:04"), size, status)).FontSize(d.FontCaption).TextColor(ui.Hex(p.colors.Text2))
-			ui.Row(c).Gap(d.SpaceS).Children(func() {
-				if ui.Button(c, favoriteLabel(&p.preview)).Clicked() {
-					p.membership(&p.preview, store.FavoriteTab)
-					for _, card := range p.history.Cards[store.HistoryTab] {
-						if card.ID == p.preview.ID {
-							p.preview = *card
-							break
-						}
+		}
+		size := fmt.Sprintf("%d 字符", utf8.RuneCountInString(p.previewText))
+		if p.preview.Kind == "image" || p.preview.Kind == "files" {
+			size = fmt.Sprintf("%d 字节", p.previewBytes)
+		}
+		status := "普通记录"
+		if p.preview.Tabs[store.FavoriteTab] {
+			status = "已收藏"
+		}
+		ui.Text(c, fmt.Sprintf("复制时间 %s · %s · %s", p.previewCreated.Format("2006-01-02 15:04"), size, status)).FontSize(d.FontCaption).TextColor(ui.Hex(p.colors.Text2))
+		ui.Row(c).Gap(d.SpaceS).Children(func() {
+			if ui.Button(c, favoriteLabel(&p.preview)).Clicked() {
+				p.membership(&p.preview, store.FavoriteTab)
+				for _, card := range p.history.Cards[store.HistoryTab] {
+					if card.ID == p.preview.ID {
+						p.preview = *card
+						break
 					}
 				}
-				if ui.Button(c, "删除").Clicked() {
-					p.askDelete(p.preview.ID)
-				}
-				if ui.Button(c, "粘贴").Clicked() {
-					p.write(p.preview.ID, true)
-				}
-				if ui.Button(c, "仅复制").Clicked() {
-					p.write(p.preview.ID, false)
-				}
-				if ui.Button(c, "关闭").Clicked() {
-					p.previewOpen = false
-				}
-			})
+			}
+			if ui.Button(c, "删除").Clicked() {
+				p.askDelete(p.preview.ID)
+			}
+			if ui.Button(c, "粘贴").Clicked() {
+				p.write(p.preview.ID, true)
+			}
+			if ui.Button(c, "仅复制").Clicked() {
+				p.write(p.preview.ID, false)
+			}
+			if ui.Button(c, "关闭").Clicked() {
+				p.closePreview()
+			}
 		})
-	}
+	})
+	p.confirmDeletion(c)
+	p.showNotice(c)
+}
+
+func (p *Panel) confirmDeletion(c *ui.Context) {
 	if p.confirmOpen {
 		title, message := "删除这条记录？", "记录会从剪切板、收藏和所有分区中移除。"
 		if p.deleteTab != 0 {
@@ -349,7 +419,7 @@ func (p *Panel) dialogs(c *ui.Context, w, h float32) {
 			} else {
 				err := p.db.DeleteClip(ctx, p.deleteClip)
 				if err == nil && p.previewOpen && p.preview.ID == p.deleteClip {
-					p.previewOpen = false
+					p.closePreview()
 				}
 				p.changed(err)
 			}

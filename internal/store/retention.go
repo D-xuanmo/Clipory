@@ -208,7 +208,9 @@ func (s *Store) cleanBlobs(ctx context.Context) error {
 		return err
 	}
 	defer tx.Rollback()
-	rows, err := tx.QueryContext(ctx, "SELECT DISTINCT content FROM clips WHERE kind='image' AND deleted_at IS NULL")
+	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT content FROM clips WHERE kind='image' AND deleted_at IS NULL
+		UNION SELECT DISTINCT json_extract(meta_json,'$.filePreview') FROM clips
+		WHERE deleted_at IS NULL AND CASE WHEN json_valid(meta_json) THEN json_type(meta_json,'$.filePreview')='text' END`)
 	if err != nil {
 		return err
 	}
@@ -232,7 +234,7 @@ func (s *Store) cleanBlobs(ctx context.Context) error {
 		return err
 	}
 	defer root.Close()
-	for _, path := range []string{"blobs", "blobs/thumbs"} {
+	for _, path := range []string{"blobs", "blobs/thumbs", "blobs/previews"} {
 		// Never descend through a replaced asset directory, including a link
 		// that leads outside the profile. OpenRoot also confines the removal.
 		info, err := root.Lstat(path)
@@ -251,10 +253,16 @@ func (s *Store) cleanBlobs(ctx context.Context) error {
 		}
 		for _, entry := range entries {
 			name := entry.Name()
-			if !entry.Type().IsRegular() || len(name) != 68 || filepath.Ext(name) != ".png" || referenced["blobs/"+name] {
+			if !entry.Type().IsRegular() {
 				continue
 			}
-			if _, err := hex.DecodeString(name[:64]); err != nil {
+			if path == "blobs/previews" {
+				if !isPreviewName(name) || referenced[path+"/"+name] {
+					continue
+				}
+			} else if len(name) != 68 || filepath.Ext(name) != ".png" || referenced["blobs/"+name] {
+				continue
+			} else if _, err := hex.DecodeString(name[:64]); err != nil {
 				continue
 			}
 			if err := root.Remove(filepath.Join(path, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
