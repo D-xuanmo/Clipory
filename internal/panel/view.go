@@ -74,17 +74,23 @@ func (p *Panel) keys(c *ui.Context) {
 			return
 		}
 	}
-	for _, k := range []ui.Key{ui.KeyEnter, ui.KeyP, ui.KeyBackspace, ui.KeyDelete} {
+	for _, k := range []ui.Key{ui.KeyEnter, ui.KeyP} {
 		if c.Shortcut(ui.Cmd, k) && !c.ShortcutRepeated() {
 			p.cardCommand(k)
 			return
 		}
 	}
-	if !p.search.Focused(c) && c.Shortcut(0, ui.KeySpace) && !c.ShortcutRepeated() {
-		if i := p.index(); i >= 0 {
-			p.openPreview(p.cards()[i])
+	if !p.search.Focused(c) {
+		if p.selected != 0 && (c.Shortcut(ui.Cmd, ui.KeyBackspace) || c.Shortcut(ui.Cmd, ui.KeyDelete)) && !c.ShortcutRepeated() {
+			p.askDelete(p.selected)
+			return
 		}
-		return
+		if c.Shortcut(0, ui.KeySpace) && !c.ShortcutRepeated() {
+			if i := p.index(); i >= 0 {
+				p.openPreview(p.cards()[i])
+			}
+			return
+		}
 	}
 	for _, k := range []ui.Key{ui.KeyLeft, ui.KeyRight, ui.KeyUp, ui.KeyDown, ui.KeyEnter} {
 		if c.Shortcut(0, k) {
@@ -103,8 +109,6 @@ func (p *Panel) cardCommand(k ui.Key) bool {
 		p.write(card.ID, false)
 	case ui.KeyP:
 		p.membership(card, store.FavoriteTab)
-	case ui.KeyBackspace, ui.KeyDelete:
-		p.askDelete(card.ID)
 	default:
 		return false
 	}

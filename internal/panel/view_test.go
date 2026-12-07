@@ -474,6 +474,56 @@ func TestTabWorkflow(t *testing.T) {
 	}
 }
 
+func TestSearchDeleteShortcut(t *testing.T) {
+	dir := t.TempDir()
+	db, err := store.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, value := range []string{"needle", "other"} {
+		if _, err := db.Capture(ctx, core.Sample{Text: value}, "", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p := &Panel{db: db, dir: dir, visible: true, tab: store.HistoryTab, colors: d.Dark, scroll: map[int64]*ui.ScrollState{}, screen: mygo.Rectangle{Width: 1000, Height: 900}}
+	p.refresh()
+	b := p.bounds()
+	tt := ui.NewTester(p.view, b.Width, b.Height)
+	if err := tt.Click("搜索剪切板"); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []ui.Key{ui.KeyBackspace, ui.KeyDelete} {
+		tt.Type("needle")
+		if len(p.cards()) != 1 {
+			t.Fatal("expected one matching card before deleting the query")
+		}
+		if key == ui.KeyDelete {
+			tt.Key(ui.Cmd, ui.KeyA)
+		}
+		tt.Key(ui.Cmd, key)
+		if p.confirmOpen || p.query != "" || len(p.cards()) != 2 {
+			t.Fatalf("search deletion with key %v: dialog=%t query=%q cards=%d", key, p.confirmOpen, p.query, len(p.cards()))
+		}
+		tt.Key(ui.Cmd, key)
+		if p.confirmOpen || !tt.Focused("搜索剪切板") {
+			t.Fatal("deleting in an empty search field should keep editing the field")
+		}
+	}
+	if err := tt.Click("needle"); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []ui.Key{ui.KeyBackspace, ui.KeyDelete} {
+		tt.Key(ui.Cmd, key)
+		if !p.confirmOpen || p.deleteClip != p.selected || p.deleteClip == 0 {
+			t.Fatalf("card deletion with key %v did not ask to delete the selected card", key)
+		}
+		if err := tt.Click("取消"); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestTabScrollAndSelection(t *testing.T) {
 	dir := t.TempDir()
 	db, err := store.Open(dir)
