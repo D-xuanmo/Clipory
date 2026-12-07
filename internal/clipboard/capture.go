@@ -11,12 +11,14 @@ import (
 
 	"github.com/D-xuanmo/Clipory/internal/core"
 	"github.com/D-xuanmo/Clipory/internal/iconcache"
+	"github.com/D-xuanmo/Clipory/internal/store"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/transfer"
 )
 
 // Private format carried alongside the portable text representation.
 const writebackFormat transfer.Format = "application/vnd.clipory.writeback"
+const svgFormat transfer.Format = "image/svg+xml"
 
 // Monitor tracks the native change sequence. All methods run on the UI thread.
 type Monitor struct {
@@ -39,11 +41,26 @@ func (m *Monitor) WriteClip(dir string, c core.Clip) error {
 		if !filepath.IsLocal(c.Content) {
 			return errors.New("invalid image path")
 		}
-		png, err := os.ReadFile(filepath.Join(dir, c.Content))
+		raw, err := os.ReadFile(filepath.Join(dir, c.Content))
 		if err != nil {
 			return err
 		}
-		data = transfer.New(transfer.NewItem(transfer.Bytes(transfer.PNG, png)))
+		format := transfer.PNG
+		if core.IsSVGFilename(c.Content) {
+			format = svgFormat
+		}
+		reps := []transfer.Representation{transfer.Bytes(format, raw)}
+		if format == svgFormat {
+			if cached := store.FilePreview(c.Meta); cached != "" {
+				pixels, err := os.ReadFile(filepath.Join(dir, cached))
+				if err == nil {
+					reps = append(reps, transfer.Bytes(transfer.PNG, pixels))
+				} else {
+					log.Printf("read clipboard PNG fallback for clip %d: %v", c.ID, err)
+				}
+			}
+		}
+		data = transfer.New(transfer.NewItem(reps...))
 	case "files":
 		var files []string
 		if err := json.Unmarshal([]byte(c.Content), &files); err != nil {
@@ -132,7 +149,7 @@ func (m *Monitor) read() (capture, bool, error) {
 	if !policy.AllowsSource(s.Source) {
 		return s, false, nil
 	}
-	if !policy.SaveAttachments && (slices.Contains(formats, transfer.FileList) || slices.Contains(formats, transfer.PNG)) {
+	if !policy.SaveAttachments && (slices.Contains(formats, transfer.FileList) || slices.Contains(formats, transfer.PNG) || slices.Contains(formats, svgFormat)) {
 		return s, false, nil
 	}
 	var text []byte
@@ -144,7 +161,13 @@ func (m *Monitor) read() (capture, bool, error) {
 	if err != nil {
 		return s, false, err
 	}
-	if policy.SaveAttachments && len(s.Files) == 1 && core.IsImageFilename(s.Files[0]) && slices.Contains(formats, transfer.PNG) {
+	if len(s.Files) == 0 && slices.Contains(formats, svgFormat) {
+		s.SVG, err = mygo.Clipboard.ReadFormat(svgFormat)
+		if err != nil {
+			return s, false, err
+		}
+	}
+	if policy.SaveAttachments && (len(s.SVG) > 0 || (len(s.Files) == 1 && core.IsImageFilename(s.Files[0]))) && slices.Contains(formats, transfer.PNG) {
 		// Some applications offer both an image and a temporary file URL.
 		// Keep the file paste even if the optional pixel representation fails.
 		pixels, pixelErr := mygo.Clipboard.ReadFormat(transfer.PNG)
@@ -156,7 +179,7 @@ func (m *Monitor) read() (capture, bool, error) {
 		} else if len(pixels) <= policy.MaxBytes {
 			s.PNG = pixels
 		}
-	} else if len(s.Files) == 0 {
+	} else if len(s.Files) == 0 && len(s.SVG) == 0 {
 		switch {
 		case slices.Contains(formats, transfer.PNG):
 			s.PNG, err = mygo.Clipboard.ReadFormat(transfer.PNG)

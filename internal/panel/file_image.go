@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"path/filepath"
@@ -58,8 +59,21 @@ type fileThumbnail struct {
 }
 
 type fileImageResult struct {
-	bitmap  *ui.Bitmap
+	image   ui.ImageSource
 	message string
+}
+
+// Prefer the vector original over a raster supplied by the clipboard. Other
+// files use the captured snapshot first, as their contents may have changed.
+func imagePaths(dir, original, cached string, stored bool) []string {
+	if cached == "" {
+		return []string{original}
+	}
+	saved := filepath.Join(dir, cached)
+	if stored || core.IsSVGFilename(original) {
+		return []string{original, saved}
+	}
+	return []string{saved, original}
 }
 
 func (t *fileThumbnail) Close() error {
@@ -70,18 +84,31 @@ func (t *fileThumbnail) Close() error {
 var fileDecoders = make(chan struct{}, 2)
 
 func (p *Panel) fileImage(c *ui.Context, area ui.Element, card *store.Card, content string, preview bool) *fileImageResult {
-	if card.Kind != "files" && (card.Kind != "text" || !looksLikePath(strings.TrimSpace(content))) {
+	stored := card.Kind == "image"
+	if !stored && card.Kind != "files" && (card.Kind != "text" || !looksLikePath(strings.TrimSpace(content))) {
 		return nil
 	}
-	truncated := !preview && card.Bytes > len(content)
+	truncated := !stored && !preview && card.Bytes > len(content)
 	path := localImagePath(card.Kind, content)
 	cached := store.FilePreview(card.Meta)
+	if stored {
+		if !filepath.IsLocal(content) {
+			return &fileImageResult{message: "无效的图片存储路径"}
+		}
+		path = filepath.Join(p.dir, content)
+		if cached == "" {
+			var meta struct{ Thumbnail string }
+			if json.Unmarshal([]byte(card.Meta), &meta) == nil && filepath.IsLocal(meta.Thumbnail) {
+				cached = meta.Thumbnail
+			}
+		}
+	}
 	if !truncated && path == "" && cached == "" {
 		return nil
 	}
-	side := 2 * d.CardWidth
+	side := d.BitmapOversample * d.CardWidth
 	if preview {
-		side = 2 * d.PreviewWidth
+		side = d.BitmapOversample * d.PreviewWidth
 	}
 	id, kind := card.ID, card.Kind
 	thumb := ui.Local(area, struct {
@@ -101,17 +128,6 @@ func (p *Panel) fileImage(c *ui.Context, area ui.Element, card *store.Card, cont
 			if work.Err() != nil {
 				return
 			}
-			if cached != "" {
-				bitmap, err := readFileThumbnail(filepath.Join(p.dir, cached), side)
-				if err == nil {
-					if work.Err() == nil {
-						t.result.Store(&fileImageResult{bitmap: bitmap})
-						services.Invalidate()
-					}
-					return
-				}
-				log.Printf("read cached preview for clip %d: %v", id, err)
-			}
 			if truncated {
 				record, err := p.db.Clip(work, id)
 				if err != nil {
@@ -120,18 +136,23 @@ func (p *Panel) fileImage(c *ui.Context, area ui.Element, card *store.Card, cont
 					}
 					return
 				}
-				path = localImagePath(kind, record.Content)
+				content = record.Content
+				path = localImagePath(kind, content)
 			}
-			if path == "" {
-				return
+			var result fileImageResult
+			var err error
+			for _, candidate := range imagePaths(p.dir, path, cached, stored) {
+				if candidate == "" || work.Err() != nil {
+					continue
+				}
+				result.image, err = readFileThumbnail(candidate, side)
+				if err == nil {
+					break
+				}
+				log.Printf("display image file %s: %v", filepath.Base(candidate), err)
 			}
-			bitmap, err := readFileThumbnail(path, side)
-			if work.Err() != nil {
-				return
-			}
-			result := &fileImageResult{bitmap: bitmap}
 			if err != nil {
-				log.Printf("display image file %s: %v", filepath.Base(path), err)
+				result.image = nil
 				switch {
 				case errors.Is(err, os.ErrPermission):
 					result.message = "没有权限读取原图"
@@ -141,7 +162,10 @@ func (p *Panel) fileImage(c *ui.Context, area ui.Element, card *store.Card, cont
 					result.message = "无法读取原图"
 				}
 			}
-			t.result.Store(result)
+			if work.Err() != nil || (result.image == nil && result.message == "") {
+				return
+			}
+			t.result.Store(&result)
 			services.Invalidate()
 		}()
 		return t
@@ -149,13 +173,29 @@ func (p *Panel) fileImage(c *ui.Context, area ui.Element, card *store.Card, cont
 	return (*thumb).result.Load()
 }
 
-func readFileThumbnail(path string, side int) (*ui.Bitmap, error) {
+func readFileThumbnail(path string, side int) (ui.ImageSource, error) {
 	info, err := os.Stat(path)
 	if err != nil {
 		return nil, err
 	}
 	if !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("not a regular image file")
+	}
+	if core.IsSVGFilename(path) {
+		const maxSVGBytes = 64 << 20
+		f, err := os.Open(path)
+		if err != nil {
+			return nil, err
+		}
+		defer f.Close()
+		data, err := io.ReadAll(io.LimitReader(f, maxSVGBytes+1))
+		if err != nil {
+			return nil, err
+		}
+		if len(data) > maxSVGBytes {
+			return nil, errors.New("SVG exceeds preview size limit")
+		}
+		return ui.ParseSVG(data)
 	}
 	return loadFileBitmap(path, side)
 }

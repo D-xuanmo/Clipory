@@ -38,7 +38,7 @@ func (s *Store) saveFilePreview(ctx context.Context, tx *sql.Tx, id int64, data 
 		return err
 	}
 	result, err := tx.ExecContext(ctx, `UPDATE clips SET meta_json=json_set(coalesce(nullif(meta_json,''),'{}'),'$.filePreview',?)
-		WHERE id=? AND kind='files' AND deleted_at IS NULL AND is_secret=0`, rel, id)
+		WHERE id=? AND kind IN ('files','image') AND deleted_at IS NULL AND is_secret=0`, rel, id)
 	if err != nil {
 		return err
 	}

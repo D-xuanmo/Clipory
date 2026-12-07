@@ -260,7 +260,7 @@ func (s *Store) cleanBlobs(ctx context.Context) error {
 				if !isPreviewName(name) || referenced[path+"/"+name] {
 					continue
 				}
-			} else if len(name) != 68 || filepath.Ext(name) != ".png" || referenced["blobs/"+name] {
+			} else if len(name) != 68 || (filepath.Ext(name) != ".png" && !(path == "blobs" && core.IsSVGFilename(name))) || referenced["blobs/"+name] {
 				continue
 			} else if _, err := hex.DecodeString(name[:64]); err != nil {
 				continue

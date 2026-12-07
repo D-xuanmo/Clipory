@@ -274,8 +274,8 @@ func (p *Panel) body(c *ui.Context, card *store.Card, content string, preview bo
 	area := ui.Box(c.Key(p.generation)).FillWidth().Grow(1).Clip()
 	area.Children(func() {
 		if result := p.fileImage(c, area, card, content, preview); result != nil {
-			if result.bitmap != nil {
-				ui.Image(c, result.bitmap).Label("图片文件缩略图").Fill().Radius(d.RadiusM).Clip().Fit(ui.Contain)
+			if result.image != nil {
+				ui.Image(c, result.image).Label("图片文件缩略图").Fill().Radius(d.RadiusM).Clip().Fit(ui.Contain)
 			} else {
 				ui.Box(c).Fill().Center().Children(func() {
 					ui.Text(c, result.message).FontSize(d.FontSmall).TextColor(ui.Hex(p.colors.Text2))
@@ -285,20 +285,8 @@ func (p *Panel) body(c *ui.Context, card *store.Card, content string, preview bo
 		}
 		switch card.Kind {
 		case "image":
-			var meta struct {
-				Thumbnail     string
-				Width, Height int
-			}
-			_ = json.Unmarshal([]byte(card.Meta), &meta)
-			path, side := meta.Thumbnail, d.CardWidth
-			if preview && int64(meta.Width)*int64(meta.Height) <= 16_000_000 {
-				path, side = card.Excerpt, d.PreviewWidth*2
-			}
-			if img := p.bitmap(path, side); img != nil {
-				ui.Image(c, img).Fill().Radius(d.RadiusM).Clip().Fit(ui.Contain)
-				return
-			}
-			ui.Text(c, "图片无法读取").TextColor(ui.Hex(p.colors.Text2))
+			// The visible card loads its original asynchronously.
+			return
 		case "color":
 			if core.IsColor(content) {
 				// The capture classifier admits only numeric CSS color literals.

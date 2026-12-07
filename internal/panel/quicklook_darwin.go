@@ -41,13 +41,23 @@ func quickLookPath(dir string, record core.Clip) (string, error) {
 		}
 		return filepath.Abs(filepath.Join(dir, record.Content))
 	case "files", "text":
-		if cached := store.FilePreview(record.Meta); cached != "" {
-			saved := filepath.Join(dir, cached)
-			if _, err := os.Stat(saved); err == nil {
-				return saved, nil
+		original := localImagePath(record.Kind, record.Content)
+		for _, path := range imagePaths(dir, original, store.FilePreview(record.Meta), false) {
+			if path == "" {
+				continue
+			}
+			// Stat alone can succeed for unreadable files in another app's
+			// container. The card body handles missing or unreadable originals.
+			info, err := os.Stat(path)
+			if err != nil || !info.Mode().IsRegular() {
+				continue
+			}
+			f, err := os.Open(path)
+			if err == nil {
+				f.Close()
+				return path, nil
 			}
 		}
-		return localImagePath(record.Kind, record.Content), nil
 	}
 	return "", nil
 }
@@ -74,15 +84,6 @@ func (q *quickLook) show(p *Panel, record core.Clip) error {
 	}
 	if !info.Mode().IsRegular() {
 		return errors.New("此路径不是图片文件")
-	}
-	if record.Kind != "image" {
-		// Stat may succeed when macOS denies read access to another app's container.
-		// The preview body displays the read error when the file is inaccessible.
-		f, err := os.Open(path)
-		if err != nil {
-			return nil
-		}
-		f.Close()
 	}
 	sel := objc.RegisterName
 	if q.view == 0 {

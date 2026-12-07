@@ -78,7 +78,12 @@ func TestQuickLookPopup(t *testing.T) {
 		t.Fatal("picker did not reach its normal bounds")
 	}
 	missing := filepath.Join(dir, "unavailable.png")
-	for i, sample := range []core.Sample{{PNG: buf.Bytes()}, {Files: []string{file}}, {Text: file}, {Files: []string{missing}, PNG: buf.Bytes()}} {
+	svgPath := filepath.Join(dir, "artifact.svg")
+	svg := []byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7"/></svg>`)
+	if err := os.WriteFile(svgPath, svg, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for i, sample := range []core.Sample{{PNG: buf.Bytes()}, {Files: []string{file}}, {Text: file}, {Files: []string{missing}, PNG: buf.Bytes()}, {Files: []string{svgPath}, PNG: buf.Bytes()}, {SVG: svg, PNG: buf.Bytes()}} {
 		id, err := db.Capture(ctx, sample, "", time.Now())
 		if err != nil {
 			t.Fatal(err)
@@ -90,6 +95,8 @@ func TestQuickLookPopup(t *testing.T) {
 		wantPath := file
 		if record.Kind == "image" {
 			wantPath = filepath.Join(dir, record.Content)
+		} else if len(sample.Files) == 1 && core.IsSVGFilename(sample.Files[0]) {
+			wantPath = svgPath
 		} else if cached := store.FilePreview(record.Meta); cached != "" {
 			wantPath = filepath.Join(dir, cached)
 		}
@@ -148,7 +155,7 @@ func TestQuickLookPopup(t *testing.T) {
 			}
 		}
 		if whileOpen != normal || restored != normal || !cleared {
-			t.Fatalf("preview lifecycle: normal=%+v whileOpen=%+v restored=%+v cleared=%v", normal, whileOpen, restored, cleared)
+			t.Fatalf("preview lifecycle at sample %d (%s): normal=%+v whileOpen=%+v restored=%+v cleared=%v", i, record.Kind, normal, whileOpen, restored, cleared)
 		}
 	}
 

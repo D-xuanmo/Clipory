@@ -93,19 +93,7 @@ func TestImageCardDisplaysWholeImage(t *testing.T) {
 			if !ok {
 				t.Fatalf("missing %s: %v", tc.label, tt.Texts())
 			}
-			if tc.label != "图片卡片" {
-				until := time.Now().Add(3 * time.Second)
-				for {
-					if _, ok := tt.Find("图片文件缩略图"); ok {
-						break
-					}
-					if time.Now().After(until) {
-						t.Fatalf("file preview missing: %v", tt.Texts())
-					}
-					time.Sleep(5 * time.Millisecond)
-					tt.Frame()
-				}
-			}
+			waitForImage(t, tt)
 			frame := tt.Image()
 			x := int(card.X + card.W/2)
 			foundTop, foundBottom := false, false
@@ -177,6 +165,128 @@ func TestCachedPixelsOnExistingFileCard(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, store.FilePreview(after.Meta))); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("orphaned preview after clearing history: %v", err)
+	}
+}
+
+func waitForImage(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	for until := time.Now().Add(3 * time.Second); time.Now().Before(until); {
+		tt.Frame()
+		if _, ok := tt.Find("图片文件缩略图"); ok {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("image did not appear: %v", tt.Texts())
+}
+
+func TestRasterizedArtifactDetailOnRetina(t *testing.T) {
+	dir := t.TempDir()
+	db, err := store.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	// At 2x display scale each four-pixel source stripe covers two screen
+	// pixels. A card sampling the old 232px thumbnail cannot resolve them.
+	src := image.NewGray(image.Rect(0, 0, 1024, 384))
+	for y := range 384 {
+		for x := range 1024 {
+			if (x/4)%2 == 0 {
+				src.SetGray(x, y, color.Gray{Y: 255})
+			}
+		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, src); err != nil {
+		t.Fatal(err)
+	}
+	for _, sample := range []core.Sample{
+		{PNG: buf.Bytes()},
+		{Files: []string{filepath.Join(dir, "temporary-artifact.png")}, PNG: buf.Bytes()},
+	} {
+		id, err := db.Capture(ctx, sample, "", time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := db.Clip(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := &Panel{db: db, dir: dir, colors: d.Dark}
+		card := &store.Card{ID: id, Kind: r.Kind, Bytes: r.Bytes, Excerpt: r.Content, Meta: r.Meta}
+		tt := ui.NewTester(func(c *ui.Context) { p.body(c, card, r.Content, false) }, 256, 96)
+		tt.SetScale(2)
+		waitForImage(t, tt)
+		frame := tt.Image()
+		for x := 32; x < 480; x += 4 {
+			if light, dark := frame.RGBAAt(x, 96).R, frame.RGBAAt(x+2, 96).R; light < 220 || dark > 35 {
+				t.Fatalf("%s stripe at %d: light=%d dark=%d", r.Kind, x, light, dark)
+			}
+		}
+	}
+}
+
+func TestCopiedSVGAtDisplayScale(t *testing.T) {
+	dir := t.TempDir()
+	db, err := store.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	// Fractional diagonal at a small intrinsic size. Enlarging a 16px bitmap
+	// produces a much wider transition than rasterizing the path at 1x or 2x.
+	const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><path fill="#ff0000" d="M0 0H16L0 15.75Z"/></svg>`
+	path := filepath.Join(dir, "diagonal.SVG")
+	if err := os.WriteFile(path, []byte(svg), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var fallback bytes.Buffer
+	if err := png.Encode(&fallback, image.NewRGBA(image.Rect(0, 0, 16, 16))); err != nil {
+		t.Fatal(err)
+	}
+	for name, sample := range map[string]core.Sample{
+		"SVG file":            {Files: []string{path}, PNG: fallback.Bytes()},
+		"SVG clipboard image": {SVG: []byte(svg), PNG: fallback.Bytes()},
+	} {
+		t.Run(name, func(t *testing.T) {
+			id, err := db.Capture(ctx, sample, "", time.Now())
+			if err != nil {
+				t.Fatal(err)
+			}
+			record, err := db.Clip(ctx, id)
+			if err != nil || store.FilePreview(record.Meta) == "" {
+				t.Fatalf("captured SVG with PNG fallback: %v, %v", record, err)
+			}
+			p := &Panel{db: db, dir: dir, colors: d.Dark}
+			card := &store.Card{ID: id, Kind: record.Kind, Excerpt: record.Content, Bytes: record.Bytes, Meta: record.Meta}
+			for _, preview := range []bool{false, true} {
+				side := d.CardHeight
+				if preview {
+					side = d.PreviewBodyHeight
+				}
+				tt := ui.NewTester(func(c *ui.Context) {
+					c.Root().Background(ui.RGB(0, 0, 0))
+					p.body(c, card, record.Content, preview)
+				}, side, side)
+				for _, scale := range []float32{1, 2} {
+					tt.SetScale(scale)
+					waitForImage(t, tt)
+					frame := tt.Image()
+					width := frame.Bounds().Dx()
+					y := width / 2
+					edges := 0
+					for x := width / 4; x < 3*width/4; x++ {
+						if r := frame.RGBAAt(x, y).R; r > 0 && r < 255 {
+							edges++
+						}
+					}
+					if frame.RGBAAt(width/4, y).R != 255 || frame.RGBAAt(3*width/4, y).R != 0 || edges < 1 || edges > 2 {
+						t.Fatalf("preview=%t scale=%g: diagonal has %d transition pixels, want 1 or 2 with red and black on opposite sides", preview, scale, edges)
+					}
+				}
+			}
+		})
 	}
 }
 

@@ -53,6 +53,7 @@ type Source struct {
 }
 type Sample struct {
 	Files  []string
+	SVG    []byte
 	PNG    []byte
 	Text   string
 	Secret bool
@@ -79,9 +80,11 @@ var codeLine = regexp.MustCompile(`(?m)^(?:[ \t]*(?:func|package|def|class|impor
 
 func IsColor(value string) bool { return colorValue.MatchString(strings.TrimSpace(value)) }
 
+func IsSVGFilename(path string) bool { return strings.EqualFold(filepath.Ext(path), ".svg") }
+
 func IsImageFilename(path string) bool {
 	switch strings.ToLower(filepath.Ext(path)) {
-	case ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".tif", ".tiff", ".heic", ".heif", ".avif":
+	case ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".tif", ".tiff", ".heic", ".heif", ".avif", ".svg":
 		return true
 	}
 	return false
@@ -108,7 +111,7 @@ func Prepare(s Sample) (Clip, bool) {
 }
 
 func (p CapturePolicy) Prepare(s Sample) (Clip, bool) {
-	if s.Secret || !p.AllowsSource(s.Source) || (!p.SaveAttachments && (len(s.Files) != 0 || len(s.PNG) != 0)) {
+	if s.Secret || !p.AllowsSource(s.Source) || (!p.SaveAttachments && (len(s.Files) != 0 || len(s.PNG) != 0 || len(s.SVG) != 0)) {
 		return Clip{}, false
 	}
 	c := Clip{SourceApp: s.Source.App, BundleID: s.Source.BundleID}
@@ -117,6 +120,8 @@ func (p CapturePolicy) Prepare(s Sample) (Clip, bool) {
 	case len(s.Files) > 0:
 		b, _ := json.Marshal(s.Files)
 		c.Kind, c.Content, c.Bytes, normalized = "files", string(b), len(b), b
+	case len(s.SVG) > 0:
+		c.Kind, c.Bytes, normalized = "image", len(s.SVG), s.SVG
 	case len(s.PNG) > 0:
 		c.Kind, c.Bytes, normalized = "image", len(s.PNG), s.PNG
 	default:

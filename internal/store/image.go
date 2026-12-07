@@ -5,12 +5,22 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"github.com/D-xuanmo/Clipory/internal/platform"
-	"golang.org/x/image/draw"
 	"image"
 	"image/png"
 	"path/filepath"
+
+	"github.com/D-xuanmo/Clipory/internal/platform"
+	"github.com/egoist/mygo/ui"
+	"golang.org/x/image/draw"
 )
+
+func saveSVG(dir string, data []byte) (string, error) {
+	if _, err := ui.ParseSVG(data); err != nil {
+		return "", err
+	}
+	path := fmt.Sprintf("blobs/%x.svg", sha256.Sum256(data))
+	return path, platform.CacheFile(filepath.Join(dir, path), data)
+}
 
 func saveImage(dir string, data []byte) (string, string, error) {
 	cfg, err := png.DecodeConfig(bytes.NewReader(data))

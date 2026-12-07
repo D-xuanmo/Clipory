@@ -102,7 +102,12 @@ func (s *Store) Capture(ctx context.Context, sample core.Sample, iconKey string,
 	case err == nil:
 		_, err = tx.ExecContext(ctx, "UPDATE clips SET last_used_at=?,use_count=use_count+1 WHERE id=?", t, id)
 	case errors.Is(err, sql.ErrNoRows):
-		if c.Kind == "image" {
+		if c.Kind == "image" && len(sample.SVG) > 0 {
+			c.Content, err = saveSVG(s.dir, sample.SVG)
+			if err != nil {
+				return 0, err
+			}
+		} else if c.Kind == "image" {
 			c.Content, c.Meta, err = saveImage(s.dir, sample.PNG)
 			if err != nil {
 				return 0, err
@@ -118,7 +123,8 @@ func (s *Store) Capture(ctx context.Context, sample core.Sample, iconKey string,
 	if err != nil {
 		return 0, err
 	}
-	if c.Kind == "files" && len(sample.Files) == 1 && core.IsImageFilename(sample.Files[0]) && len(sample.PNG) > 0 && len(sample.PNG) <= policy.MaxBytes {
+	fileImage := c.Kind == "files" && len(sample.Files) == 1 && core.IsImageFilename(sample.Files[0])
+	if (fileImage || (c.Kind == "image" && len(sample.SVG) > 0)) && len(sample.PNG) > 0 && len(sample.PNG) <= policy.MaxBytes {
 		if _, decodeErr := png.DecodeConfig(bytes.NewReader(sample.PNG)); decodeErr != nil {
 			log.Printf("invalid clipboard image preview: %v", decodeErr)
 		} else if err := s.saveFilePreview(ctx, tx, id, sample.PNG); err != nil {
