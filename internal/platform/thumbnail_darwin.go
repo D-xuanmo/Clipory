@@ -18,6 +18,15 @@ func ThumbnailPNG(data []byte, maxEdge int) ([]byte, error) {
 
 // FileThumbnailPNG lets ImageIO read a file directly, including large photos.
 func FileThumbnailPNG(path string, maxEdge int) ([]byte, error) {
+	// ImageIO can defer opening the file until it decodes the thumbnail.
+	// Check access here so the caller gets the OS permission error.
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	if err := f.Close(); err != nil {
+		return nil, err
+	}
 	return thumbnailPNG(nil, path, maxEdge)
 }
 
@@ -58,14 +67,6 @@ func thumbnailPNG(data []byte, path string, maxEdge int) ([]byte, error) {
 	}
 	src := source(input, 0)
 	if src == 0 {
-		// ImageIO does not return the underlying file access error.
-		if path != "" {
-			f, err := os.Open(path)
-			if err != nil {
-				return nil, err
-			}
-			f.Close()
-		}
 		return nil, errors.New("ImageIO could not read image data")
 	}
 	defer release(src)
