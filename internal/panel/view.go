@@ -34,7 +34,7 @@ func (p *Panel) view(c *ui.Context) {
 			p.toolbar(c, w)
 			p.strip(c, w)
 		}
-		const minContent = 2*d.SpaceXL + d.SpaceL + d.SpaceXS + d.CardHeight
+		const minContent = 2*d.SpaceXL + d.SpaceS + d.SpaceL + d.SpaceXS + d.CardHeight + d.SpaceXS
 		if h < d.SpaceM+minContent {
 			ui.Scroll(c.Key("compact")).Grow(1).Children(func() { ui.Column(c).FillWidth().MinHeight(minContent).Children(content) })
 		} else {
@@ -265,7 +265,7 @@ func (p *Panel) strip(c *ui.Context, w float32) {
 		return true
 	})
 	strip.Children(func() {
-		ui.Row(c).FillHeight().AlignItems(ui.Center).Padding(0, d.SpaceL).Children(func() {
+		ui.Row(c).FillHeight().AlignItems(ui.Start).Padding(d.SpaceS, d.SpaceL, d.SpaceXS, d.SpaceL).Children(func() {
 			if first > 0 {
 				ui.Box(c).Width(float32(first * stride)).Shrink(0)
 			}

@@ -7,7 +7,7 @@ import (
 )
 
 const (
-	PanelHeight     = 352
+	PanelHeight     = 328
 	SurfaceOpacity  = .92
 	BlurRadius      = 28
 	Saturation      = 1.4

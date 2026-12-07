@@ -409,6 +409,11 @@ func TestTabWorkflow(t *testing.T) {
 	if gear.Y < d.SpaceM {
 		t.Fatalf("toolbar needs top padding: settings button at y=%v", gear.Y)
 	}
+	search, hasSearch := tt.Find("搜索剪切板")
+	group, hasGroup := tt.Find("最近一小时")
+	if gap := group.Y - (search.Y + search.H); !hasSearch || !hasGroup || gap < d.SpaceS || gap > d.SpaceM {
+		t.Fatalf("unexpected gap between search and history group: search=%v group=%v", search, group)
+	}
 	check(tt.Click("设置"))
 	if opened != 1 || p.visible {
 		t.Fatal("settings should replace the picker")
