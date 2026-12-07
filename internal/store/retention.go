@@ -10,10 +10,10 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/D-xuanmo/Clipory/internal/core"
+	"github.com/D-xuanmo/Clipory/internal/settings"
 )
 
 type captureSettings struct {
@@ -36,11 +36,7 @@ func loadPolicy(ctx context.Context, q interface {
 		(SELECT value FROM settings WHERE key='history.limit'),
 		(SELECT value FROM settings WHERE key='history.cleared_at')`).Scan(
 		&p.Paused, &ignored, &p.SaveAttachments, &p.MaxBytes, &p.days, &p.limit, &p.clearedAt)
-	for _, line := range strings.Split(ignored, "\n") {
-		if entry := strings.TrimSpace(line); entry != "" {
-			p.IgnoredApps = append(p.IgnoredApps, entry)
-		}
-	}
+	p.IgnoredApps = settings.ParseIgnoredApps(ignored)
 	return p, err
 }
 

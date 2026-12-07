@@ -4,10 +4,21 @@ package settings
 import (
 	"runtime"
 	"strconv"
+	"strings"
 
 	"github.com/D-xuanmo/Clipory/internal/core"
 	"github.com/D-xuanmo/Clipory/internal/ui"
 )
+
+func ParseIgnoredApps(value string) []string {
+	var entries []string
+	for line := range strings.SplitSeq(value, "\n") {
+		if entry := strings.TrimSpace(line); entry != "" {
+			entries = append(entries, entry)
+		}
+	}
+	return entries
+}
 
 func Defaults() map[string]string {
 	shortcut := ui.MacShortcut

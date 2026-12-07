@@ -47,17 +47,16 @@ type Window struct {
 	confirmOpen  bool
 	confirm      func()
 
-	values      map[string]string
-	checks      map[string]*bool
-	selections  map[string]*string
-	recording   bool
-	editingApps bool
-	ignored     string
-	sizeMB      string
-	usage       store.DiskUsage
-	editingTab  int64
-	tabName     string
-	tabs        []store.TabCount
+	values            map[string]string
+	checks            map[string]*bool
+	selections        map[string]*string
+	recording         bool
+	ignoredAppDetails map[string]ignoredAppDisplay
+	sizeMB            string
+	usage             store.DiskUsage
+	editingTab        int64
+	tabName           string
+	tabs              []store.TabCount
 }
 
 func New(db *store.Store, onChange func() error) *Window {
@@ -76,7 +75,7 @@ func (w *Window) open(guide bool) {
 	}
 	resize := w.native == nil || w.guide != guide || !w.Visible()
 	w.guide, w.message = guide, ""
-	w.recording, w.editingApps, w.confirm = false, false, nil
+	w.recording, w.confirm = false, nil
 	if w.native == nil {
 		w.native = mygo.NewWindow(mygo.WindowOptions{Title: "Clipory · 设置", Width: 750, Height: 535, MinWidth: 580, MinHeight: 430, Hidden: true, Content: ui.View(w.view)})
 		mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
@@ -164,6 +163,8 @@ func (w *Window) reload() {
 
 func (w *Window) loadPage() {
 	switch w.page {
+	case privacyPage:
+		w.ignoredAppDetails = make(map[string]ignoredAppDisplay)
 	case historyPage:
 		stats, err := w.db.Usage(ctx)
 		if err != nil {
@@ -254,7 +255,7 @@ func (w *Window) view(c *ui.Context) {
 						}
 						return
 					}
-					ui.Column(c).FillWidth().Radius(12).Border(1, ui.Hex(pal.Border)).Background(ui.Hex(pal.Border)).Gap(1).Clip().Children(func() {
+					settingGroup(c).Children(func() {
 						switch w.page {
 						case generalPage:
 							w.general(c)
@@ -268,6 +269,11 @@ func (w *Window) view(c *ui.Context) {
 							w.about(c)
 						}
 					})
+					if w.page == privacyPage {
+						settingGroup(c.Key("appFilters")).Role(ui.RoleGroup).Label("应用过滤").Children(func() {
+							w.ignoredApplications(c)
+						})
+					}
 				})
 			})
 			ui.Row(c).FillWidth().Padding(10, 20).Gap(12).AlignItems(ui.Center).Children(func() {
@@ -297,6 +303,11 @@ func (w *Window) view(c *ui.Context) {
 	} else if c.Shortcut(0, ui.KeyEscape) && !w.recording {
 		w.Dismiss()
 	}
+}
+
+func settingGroup(c *ui.Context) ui.Element {
+	border := ui.Hex(palette(c).Border)
+	return ui.Column(c).FillWidth().Radius(12).Border(1, border).Background(border).Gap(1).Clip()
 }
 
 func settingRow(c *ui.Context) ui.Element {

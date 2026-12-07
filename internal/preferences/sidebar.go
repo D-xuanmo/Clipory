@@ -50,7 +50,7 @@ func (w *Window) sidebar(c *ui.Context, pal design.Palette) {
 				ui.Text(c, page.name).FontSize(14).FontWeight(weight).TextColor(ui.Hex(ink))
 			})
 			if b.Clicked() && w.page != settingsPage(i) {
-				w.page, w.recording, w.editingApps, w.editingTab, w.tabName, w.message = settingsPage(i), false, false, 0, "", ""
+				w.page, w.recording, w.editingTab, w.tabName, w.message = settingsPage(i), false, 0, "", ""
 				w.loadPage()
 			}
 		}

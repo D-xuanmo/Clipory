@@ -120,27 +120,6 @@ func (w *Window) history(c *ui.Context) {
 
 func (w *Window) privacy(c *ui.Context) {
 	row(c, "忽略系统标记的敏感内容", func() { ui.Text(c, "始终开启").FontSize(14) })
-	row(c, "忽略指定应用", func() {
-		if ui.Button(c, "管理…").Clicked() {
-			w.editingApps = !w.editingApps
-			w.ignored = w.values["privacy.ignored_apps"]
-		}
-	})
-	if w.editingApps {
-		ui.Column(c).FillWidth().Padding(12, 14).Gap(8).Background(ui.Hex(palette(c).Surface)).Children(func() {
-			const format = "每行一个应用名、Bundle ID 或完整路径"
-			ui.TextArea(c, &w.ignored).Label("忽略应用名单").Placeholder(format).Description(format).FillWidth().Height(78)
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-				ui.Text(c, "名单非空时也会忽略无法确认来源的内容").FontSize(14).Grow(1).MinWidth(0)
-				if ui.Button(c, "保存名单").Clicked() {
-					w.save("privacy.ignored_apps", strings.TrimSpace(w.ignored))
-					if w.message == "" {
-						w.editingApps = false
-					}
-				}
-			})
-		})
-	}
 	row(c, "本地库加密", func() {
 		w.switchValue(c, "encrypted", "本地库加密", w.encrypted, func(enable bool) {
 			title, body := "加密本地数据库？", "历史数据库和搜索索引将使用系统密钥加密。图片和缩略图仍以明文保存。转换期间请保持应用运行。"

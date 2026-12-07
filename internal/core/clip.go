@@ -38,12 +38,7 @@ func (p CapturePolicy) AllowsSource(s Source) bool {
 	if s.Inferred || (s.App == "" && s.BundleID == "" && s.Path == "") {
 		return false
 	}
-	for _, entry := range p.IgnoredApps {
-		if strings.EqualFold(entry, s.App) || strings.EqualFold(entry, s.BundleID) || strings.EqualFold(entry, s.Path) || (s.Path != "" && strings.EqualFold(entry, filepath.Base(s.Path))) {
-			return false
-		}
-	}
-	return true
+	return !s.MatchesIgnoredApps(p.IgnoredApps)
 }
 
 type Source struct {
@@ -51,6 +46,16 @@ type Source struct {
 	// A foreground app can label a card, but cannot rule out an ignored background writer.
 	Inferred bool
 }
+
+func (s Source) MatchesIgnoredApps(entries []string) bool {
+	for _, entry := range entries {
+		if strings.EqualFold(entry, s.App) || strings.EqualFold(entry, s.BundleID) || strings.EqualFold(entry, s.Path) || (s.Path != "" && strings.EqualFold(entry, filepath.Base(s.Path))) {
+			return true
+		}
+	}
+	return false
+}
+
 type Sample struct {
 	Files  []string
 	SVG    []byte

@@ -3,6 +3,7 @@ package preferences
 import (
 	"errors"
 	"math"
+	"path/filepath"
 	"testing"
 
 	"github.com/D-xuanmo/Clipory/internal/settings"
@@ -127,6 +128,24 @@ func TestSettingsControls(t *testing.T) {
 		t.Fatal("confirmed tab deletion did not remove the tab")
 	}
 	click("隐私")
+	group, grouped := tt.AccessByRole(ui.RoleGroup, "应用过滤")
+	clearHistory, found := tt.AccessByRole(ui.RoleButton, "清空…")
+	if !grouped || !found || group.Bounds.Y <= clearHistory.Bounds.Y+clearHistory.Bounds.H {
+		t.Fatal("app filters must form a separate group below the privacy controls")
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, "添加应用…"); !ok {
+		t.Fatal("privacy page is missing the app picker")
+	}
+	w.save(ignoredAppsKey, "Legacy App")
+	app := filepath.Join(t.TempDir(), "Example.exe")
+	w.addIgnoredApps([]string{app, app})
+	w.addIgnoredApps(nil)
+	want(ignoredAppsKey, "Legacy App\n"+app)
+	tt.Frame()
+	control(ui.RoleButton, "移除 Example")
+	want(ignoredAppsKey, "Legacy App")
+	control(ui.RoleButton, "移除 Legacy App")
+	want(ignoredAppsKey, "")
 	control(ui.RoleSwitch, "暂停记录")
 	want("privacy.paused", "true")
 	click("历史")
