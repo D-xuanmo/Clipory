@@ -383,6 +383,7 @@ func displayBytes(n int64) string {
 }
 
 const aboutIconSize = 52
+const repositoryURL = "https://github.com/D-xuanmo/Clipory"
 
 func (w *Window) about(c *ui.Context) {
 	ink := ui.Hex("#1653F9")
@@ -404,6 +405,16 @@ func (w *Window) about(c *ui.Context) {
 		}
 	})
 	row(c, "许可证", func() { ui.Text(c, "MIT License").FontSize(14) })
+	row(c, "Git 仓库", func() {
+		if ui.Link(c, repositoryURL, "").FontSize(14).Clicked() {
+			w.message = ""
+			c.OpenURLThen(repositoryURL, func(err error) {
+				if err != nil {
+					w.fail(fmt.Errorf("无法打开仓库地址：%w", err))
+				}
+			})
+		}
+	})
 	settingRow(c).Children(func() {
 		if ui.Button(c, "查看使用引导").Clicked() {
 			w.ShowOnboarding()

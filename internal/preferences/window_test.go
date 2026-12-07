@@ -136,6 +136,16 @@ func TestSettingsControls(t *testing.T) {
 	if _, ok := tt.AccessByRole(ui.RoleButton, "检查更新"); !ok {
 		t.Fatal("about page is missing the update check")
 	}
+	tt.FailOpenURL(errors.New("no browser"))
+	control(ui.RoleLink, repositoryURL)
+	if !tt.HasText("无法打开仓库地址") {
+		t.Fatal("failed repository link did not show an error")
+	}
+	tt.FailOpenURL(nil)
+	click(repositoryURL)
+	if urls := tt.OpenedURLs(); len(urls) != 2 || urls[0] != repositoryURL || urls[1] != repositoryURL || w.message != "" {
+		t.Fatalf("repository link opened %v, message %q", urls, w.message)
+	}
 }
 
 func TestRejectShortcutPersistsPreviousBinding(t *testing.T) {
