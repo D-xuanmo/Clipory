@@ -1,22 +1,18 @@
 package clipboard
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
-	"os"
-	"path/filepath"
 	"slices"
 
 	"github.com/D-xuanmo/Clipory/internal/core"
 	"github.com/D-xuanmo/Clipory/internal/iconcache"
-	"github.com/D-xuanmo/Clipory/internal/store"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/transfer"
 )
 
-// Private format carried alongside the portable text representation.
+// Private format carried alongside content that Clipory writes back.
 const writebackFormat transfer.Format = "application/vnd.clipory.writeback"
 const svgFormat transfer.Format = "image/svg+xml"
 
@@ -26,86 +22,6 @@ type Monitor struct {
 	own     uint64
 	hasOwn  bool
 	writing bool
-}
-
-// WriteText marks only this write's sequence. An external copy of the same
-// text has a different sequence and remains eligible for capture.
-func (m *Monitor) WriteText(text string) error {
-	return m.write(transfer.TextData(text))
-}
-
-func (m *Monitor) WriteClip(dir string, c core.Clip) error {
-	var data transfer.Data
-	switch c.Kind {
-	case "image":
-		if !filepath.IsLocal(c.Content) {
-			return errors.New("invalid image path")
-		}
-		raw, err := os.ReadFile(filepath.Join(dir, c.Content))
-		if err != nil {
-			return err
-		}
-		format := transfer.PNG
-		if core.IsSVGFilename(c.Content) {
-			format = svgFormat
-		}
-		reps := []transfer.Representation{transfer.Bytes(format, raw)}
-		if format == svgFormat {
-			if cached := store.FilePreview(c.Meta); cached != "" {
-				pixels, err := os.ReadFile(filepath.Join(dir, cached))
-				if err == nil {
-					reps = append(reps, transfer.Bytes(transfer.PNG, pixels))
-				} else {
-					log.Printf("read clipboard PNG fallback for clip %d: %v", c.ID, err)
-				}
-			}
-		}
-		data = transfer.New(transfer.NewItem(reps...))
-	case "files":
-		var files []string
-		if err := json.Unmarshal([]byte(c.Content), &files); err != nil {
-			return err
-		}
-		var err error
-		data, err = transfer.FileData(files...)
-		if err != nil {
-			return err
-		}
-	default:
-		return m.WriteText(c.Content)
-	}
-	return m.write(data)
-}
-
-func (m *Monitor) write(data transfer.Data) error {
-	m.writing = true
-	defer func() { m.writing = false }()
-	items := data.Items()
-	if len(items) == 0 {
-		return errors.New("empty clipboard item")
-	}
-	first := items[0]
-	reps := []transfer.Representation{transfer.Bytes(writebackFormat, []byte{1})}
-	for _, format := range first.Formats() {
-		b, err := first.Read(format)
-		if err != nil {
-			return err
-		}
-		reps = append(reps, transfer.Bytes(format, b))
-	}
-	items[0] = transfer.NewItem(reps...)
-	if err := mygo.Clipboard.Write(transfer.New(items...)); err != nil {
-		return err
-	}
-	if err := mygo.Clipboard.Flush(); err != nil {
-		return err
-	}
-	seq, err := sequence()
-	if err != nil {
-		return err
-	}
-	m.own, m.hasOwn = seq, true
-	return nil
 }
 
 // An iconLoader borrows the native application until the monitor callback returns.

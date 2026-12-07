@@ -105,6 +105,18 @@ func TestImageCardDisplaysWholeImage(t *testing.T) {
 			if !foundTop || !foundBottom {
 				t.Fatalf("image edges visible in the card: top=%t bottom=%t", foundTop, foundBottom)
 			}
+			var copied []int64
+			p.writeClip = func(_ string, clip core.Clip) error {
+				copied = append(copied, clip.ID)
+				return nil
+			}
+			xCenter, yCenter := card.X+card.W/2, card.Y+card.H/2
+			tt.ClickAt(xCenter, yCenter)
+			tt.Advance(40 * time.Millisecond)
+			tt.ClickAt(xCenter, yCenter)
+			if len(copied) != 1 || copied[0] != id || p.visible {
+				t.Fatalf("double-click on image: copied %v, visible %t", copied, p.visible)
+			}
 		})
 	}
 }
