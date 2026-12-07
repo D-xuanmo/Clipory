@@ -51,7 +51,7 @@ func (p *Panel) bitmap(path string, scale int) *ui.Bitmap {
 func (p *Panel) appIcon(c *ui.Context, card *store.Card) {
 	name := appName(card.App)
 	if key := card.IconKey; key != "" && filepath.Base(key) == key {
-		if img := p.bitmap(filepath.Join("icons", key), 2*d.SourceIconSize); img != nil {
+		if img := p.bitmap(filepath.Join("icons", key), d.SourceIconPixels); img != nil {
 			ui.Image(c, img).Label(name+"图标").Size(d.SourceIconSize, d.SourceIconSize).Radius(d.SpaceXS).Clip()
 			return
 		}
@@ -65,7 +65,7 @@ func (p *Panel) appIcon(c *ui.Context, card *store.Card) {
 	if bg == "" {
 		bg = p.colors.BorderStrong
 	}
-	ui.Box(c).Label(name+"首字符图标").Size(d.SourceIconSize, d.SourceIconSize).Radius(d.SpaceXS).Center().Background(ui.Hex(bg)).Children(func() { ui.Text(c, string(initial)).FontSize(d.FontCaption).TextColor(ui.RGB(255, 255, 255)) })
+	ui.Box(c).Label(name+"首字符图标").Size(d.SourceIconSize, d.SourceIconSize).Radius(d.SpaceXS).Center().Background(ui.Hex(bg)).Children(func() { ui.Text(c, string(initial)).FontSize(d.FontBody).TextColor(ui.RGB(255, 255, 255)) })
 }
 func relative(at int64, now time.Time) string {
 	t := time.UnixMilli(at).In(now.Location())

@@ -35,7 +35,7 @@ func (p CapturePolicy) AllowsSource(s Source) bool {
 	if len(p.IgnoredApps) == 0 {
 		return true
 	}
-	if s.App == "" && s.BundleID == "" && s.Path == "" {
+	if s.Inferred || (s.App == "" && s.BundleID == "" && s.Path == "") {
 		return false
 	}
 	for _, entry := range p.IgnoredApps {
@@ -46,7 +46,11 @@ func (p CapturePolicy) AllowsSource(s Source) bool {
 	return true
 }
 
-type Source struct{ App, BundleID, Path string }
+type Source struct {
+	App, BundleID, Path string
+	// A foreground app can label a card, but cannot rule out an ignored background writer.
+	Inferred bool
+}
 type Sample struct {
 	Files  []string
 	PNG    []byte

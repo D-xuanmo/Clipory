@@ -90,28 +90,28 @@ func sequence() (uint64, error) {
 	n, _, _ := user32.NewProc("GetClipboardSequenceNumber").Call()
 	return uint64(n), nil
 }
-func source() core.Source {
+func source() (core.Source, iconLoader) {
 	h, _, _ := user32.NewProc("GetClipboardOwner").Call()
 	if h == 0 {
-		return core.Source{}
+		return core.Source{}, nil
 	}
 	var pid uint32
 	_, err := windows.GetWindowThreadProcessId(windows.HWND(h), &pid)
 	if err != nil || pid == 0 {
-		return core.Source{}
+		return core.Source{}, nil
 	}
 	proc, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
 	if err != nil {
-		return core.Source{}
+		return core.Source{}, nil
 	}
 	defer windows.CloseHandle(proc)
 	buf := make([]uint16, 32768)
 	n := uint32(len(buf))
 	if windows.QueryFullProcessImageName(proc, 0, &buf[0], &n) != nil {
-		return core.Source{}
+		return core.Source{}, nil
 	}
 	path := windows.UTF16ToString(buf[:n])
-	return core.Source{App: strings.TrimSuffix(filepath.Base(path), filepath.Ext(path)), Path: path}
+	return core.Source{App: strings.TrimSuffix(filepath.Base(path), filepath.Ext(path)), Path: path}, nil
 }
 
 // The message-only window runs on MyGo's UI thread. Register the listener

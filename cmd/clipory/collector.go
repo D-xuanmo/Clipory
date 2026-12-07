@@ -13,7 +13,6 @@ import (
 	"github.com/D-xuanmo/Clipory/assets"
 	"github.com/D-xuanmo/Clipory/internal/clipboard"
 	"github.com/D-xuanmo/Clipory/internal/core"
-	"github.com/D-xuanmo/Clipory/internal/iconcache"
 	"github.com/D-xuanmo/Clipory/internal/panel"
 	"github.com/D-xuanmo/Clipory/internal/preferences"
 	"github.com/D-xuanmo/Clipory/internal/store"
@@ -170,13 +169,9 @@ func collect(dir string) error {
 				}
 			}
 		}()
-		stop, err := m.Watch(func(sample core.Sample) {
-			key, err := iconcache.ForApp(dir, sample.Source.Path)
-			if err != nil {
-				log.Printf("source icon unavailable: %v", err)
-			}
+		stop, err := m.Watch(dir, func(sample core.Sample, key string) {
 			pending <- entry{sample: sample, icon: key, at: time.Now()}
-		}, func(err error) { log.Printf("clipboard read failed: %v", err) })
+		}, func(err error) { log.Printf("clipboard monitor: %v", err) })
 		if err != nil {
 			startupErr = err
 			close(pending)

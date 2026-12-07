@@ -9,6 +9,7 @@ import (
 	"slices"
 
 	"github.com/D-xuanmo/Clipory/internal/core"
+	"github.com/D-xuanmo/Clipory/internal/iconcache"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/transfer"
 )
@@ -88,8 +89,17 @@ func (m *Monitor) write(data transfer.Data) error {
 	m.own, m.hasOwn = seq, true
 	return nil
 }
-func (m *Monitor) Read() (core.Sample, bool, error) {
-	var s core.Sample
+
+// An iconLoader borrows the native application until the monitor callback returns.
+type iconLoader func() ([]byte, error)
+
+type capture struct {
+	core.Sample
+	runningIcon iconLoader
+}
+
+func (m *Monitor) read() (capture, bool, error) {
+	var s capture
 	if m.writing {
 		return s, false, nil
 	}
@@ -117,7 +127,7 @@ func (m *Monitor) Read() (core.Sample, bool, error) {
 	if slices.Contains(formats, writebackFormat) {
 		return s, false, nil
 	}
-	s.Source = source()
+	s.Source, s.runningIcon = source()
 	if !policy.AllowsSource(s.Source) {
 		return s, false, nil
 	}
@@ -162,12 +172,12 @@ func (m *Monitor) Read() (core.Sample, bool, error) {
 	}
 	return s, true, nil
 }
-func (m *Monitor) Watch(accept func(core.Sample), report func(error)) (func(), error) {
+func (m *Monitor) Watch(dir string, accept func(core.Sample, string), report func(error)) (func(), error) {
 	if _, err := sequence(); err != nil {
 		return nil, fmt.Errorf("open clipboard monitor: %w", err)
 	}
 	return watchChanges(func() error {
-		s, ok, err := m.Read()
+		s, ok, err := m.read()
 		if errors.Is(err, mygo.ErrClipboardChanged) {
 			return nil
 		}
@@ -175,7 +185,11 @@ func (m *Monitor) Watch(accept func(core.Sample), report func(error)) (func(), e
 			return err
 		}
 		if ok {
-			accept(s)
+			key, err := iconcache.ForApp(dir, s.Source, s.runningIcon)
+			if err != nil {
+				report(fmt.Errorf("source icon unavailable: %w", err))
+			}
+			accept(s.Sample, key)
 		}
 		return nil
 	}, report)

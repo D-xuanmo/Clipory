@@ -44,6 +44,14 @@ func TestPolicyGuardsQueuedSamples(t *testing.T) {
 	check(core.Sample{Text: "unknown source"}, false)
 	set("privacy.ignored_apps", "com.example.other")
 	check(clip, true)
+	inferred := core.Sample{Text: "ordinary copy", Source: core.Source{App: "Foreground", Inferred: true}}
+	check(inferred, false)
+	set("privacy.ignored_apps", "")
+	check(inferred, true)
+	history, err := s.PanelHistory(ctx, "Foreground")
+	if err != nil || len(history.Cards[HistoryTab]) != 1 || history.Cards[HistoryTab][0].App != "Foreground" {
+		t.Fatalf("search by inferred source: cards=%v err=%v", history.Cards[HistoryTab], err)
+	}
 	set("history.attachments", "false")
 	check(core.Sample{PNG: []byte("invalid image that must never be decoded"), Source: src}, false)
 	check(core.Sample{Files: []string{"/example.txt"}, Source: src}, false)

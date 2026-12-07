@@ -21,6 +21,7 @@ import (
 	"github.com/D-xuanmo/Clipory/internal/clipboard"
 	"github.com/D-xuanmo/Clipory/internal/pastekey"
 	"github.com/D-xuanmo/Clipory/internal/platform"
+	"github.com/D-xuanmo/Clipory/internal/ui"
 	"github.com/egoist/mygo"
 )
 
@@ -124,7 +125,7 @@ func panelProbe(mode string, pid int, marker string) error {
 				return err
 			}
 			var key string
-			mygo.RunOnMain(func() { key, err = iconcache.ForApp(dir, path) })
+			mygo.RunOnMain(func() { key, err = iconcache.ForApp(dir, core.Source{Path: path}, nil) })
 			if err != nil {
 				return err
 			}
@@ -137,7 +138,7 @@ func panelProbe(mode string, pid int, marker string) error {
 			if err != nil {
 				return err
 			}
-			if cfg.Width != 32 || cfg.Height != 32 {
+			if cfg.Width != ui.SourceIconPixels || cfg.Height != ui.SourceIconPixels {
 				return fmt.Errorf("system icon size: %dx%d", cfg.Width, cfg.Height)
 			}
 			app := strings.TrimSuffix(filepath.Base(path), ".app")

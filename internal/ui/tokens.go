@@ -65,7 +65,9 @@ const (
 	GripArea            = 16
 	SearchMaxWidth      = 420
 	SearchWidthFraction = .46
-	SourceIconSize      = 16
+	SourceIconSize      = 20
+	SourceIconPixels    = 2 * SourceIconSize
+	CardActionIconSize  = 16
 	FocusHalo           = 3
 	HoverLift           = 2
 	SelectionBorder     = 2
