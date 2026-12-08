@@ -7,7 +7,7 @@ target_os=$(go env GOOS)
 target_arch=$(go env GOARCH)
 feed="https://github.com/D-xuanmo/Clipory/releases/latest/download/update-$target_os-$target_arch.json"
 public_key=$(cat packaging/update-public.key)
-flags="-X github.com/egoist/mygo.production=1 -X github.com/egoist/mygo.packageUpdateFeed=$feed -X github.com/egoist/mygo.packageUpdateKey=$public_key"
+flags="-s -w -X github.com/egoist/mygo.production=1 -X github.com/egoist/mygo.packageUpdateFeed=$feed -X github.com/egoist/mygo.packageUpdateKey=$public_key"
 if [ "$target_os" = windows ]; then
     flags="$flags -H=windowsgui"
 fi
