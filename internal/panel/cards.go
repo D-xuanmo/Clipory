@@ -51,10 +51,13 @@ func (p *Panel) bitmap(path string, scale int) *ui.Bitmap {
 	return img
 }
 func (p *Panel) appIcon(c *ui.Context, card *store.Card) {
+	p.appIconSized(c, card, d.SourceIconSize, d.FontTitle)
+}
+func (p *Panel) appIconSized(c *ui.Context, card *store.Card, size, fontSize float32) {
 	name := appName(card.App)
 	if key := card.IconKey; key != "" && filepath.Base(key) == key {
 		if img := p.bitmap(filepath.Join("icons", key), d.SourceIconPixels); img != nil {
-			ui.Image(c, img).Label(name+"图标").Size(d.SourceIconSize, d.SourceIconSize).Radius(d.RadiusS).Clip()
+			ui.Image(c, img).Label(name+"图标").Size(size, size).Shrink(0).Radius(d.RadiusS).Clip()
 			return
 		}
 	}
@@ -67,8 +70,8 @@ func (p *Panel) appIcon(c *ui.Context, card *store.Card) {
 	if bg == "" {
 		bg = p.colors.BorderStrong
 	}
-	ui.Box(c).Label(name+"首字符图标").Size(d.SourceIconSize, d.SourceIconSize).Radius(d.RadiusS).Center().Background(ui.Hex(bg)).Children(func() {
-		ui.Text(c, string(initial)).FontSize(d.FontTitle).TextColor(ui.RGB(255, 255, 255))
+	ui.Box(c).Label(name+"首字符图标").Size(size, size).Shrink(0).Radius(d.RadiusS).Center().Background(ui.Hex(bg)).Children(func() {
+		ui.Text(c, string(initial)).FontSize(fontSize).TextColor(ui.RGB(255, 255, 255))
 	})
 }
 func relative(at int64, now time.Time) string {
@@ -199,17 +202,16 @@ func (p *Panel) openPreview(card *store.Card) {
 	p.preview = *card
 	p.preview.Meta = record.Meta
 	p.previewText = record.Content
-	p.previewCreated = time.UnixMilli(record.CreatedAt).Local()
-	p.previewBytes = record.Bytes
 	p.previewOpen = true
 	if p.Window == nil {
 		return
 	}
+	previewHeight := d.PreviewBodyHeight + 2*d.SpaceL
 	if p.previewWindow == nil {
 		p.previewWindow = mygo.NewWindow(mygo.WindowOptions{
 			Title: "Clipory 预览", Parent: p.Window, Panel: true, Hidden: true,
 			Frameless: true, DisableResize: true, Width: d.PreviewWidth,
-			Height: d.PreviewBodyHeight + 6*d.SpaceL, Content: ui.View(p.previewView),
+			Height: previewHeight, Content: ui.View(p.previewView),
 		})
 		p.previewWindow.OnClose(func(e *mygo.CloseEvent) {
 			if !p.quitting {
@@ -228,7 +230,7 @@ func (p *Panel) openPreview(card *store.Card) {
 	}
 	work := mygo.Screen.DisplayMatching(p.bounds()).WorkArea
 	width := min(d.PreviewWidth, max(1, work.Width-2*d.SpaceM))
-	height := min(d.PreviewBodyHeight+6*d.SpaceL, max(1, work.Height-2*d.SpaceM))
+	height := min(previewHeight, max(1, work.Height-2*d.SpaceM))
 	p.previewWindow.SetBounds(mygo.Rectangle{X: work.X + (work.Width-width)/2, Y: work.Y + (work.Height-height)/2, Width: width, Height: height})
 	shape(p.previewWindow)
 	p.previewWindow.Show()
@@ -377,66 +379,29 @@ func (p *Panel) previewView(c *ui.Context) {
 	if !p.previewOpen {
 		return
 	}
-	if !p.confirmOpen {
-		if c.Shortcut(0, ui.KeyEscape) || c.Shortcut(0, ui.KeySpace) && !c.ShortcutRepeated() {
-			p.closePreview()
-			return
-		}
-		if c.Shortcut(0, ui.KeyEnter) {
-			p.write(p.preview.ID, true)
-			return
-		}
+	if c.Shortcut(0, ui.KeyEscape) || c.Shortcut(0, ui.KeySpace) && !c.ShortcutRepeated() {
+		p.closePreview()
+		return
 	}
-	ui.Column(c).Fill().Background(ui.Hex(p.colors.Surface)).TextColor(ui.Hex(p.colors.Text)).Padding(d.SpaceL).Gap(d.SpaceM).Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(d.SpaceS).Children(func() {
-			ui.Text(c, kinds[p.preview.Kind]+"预览").FontSize(d.FontTitle).TextColor(ui.Hex(p.colors.Text))
-			if p.showSource {
-				p.appIcon(c, &p.preview)
-				ui.Text(c, appName(p.preview.App)).Grow(1).SingleLine().TextColor(ui.Hex(p.colors.Text2))
-			}
-			if ui.Button(c, "×").Label("关闭预览").Clicked() {
-				p.closePreview()
-			}
-		})
+	if c.Shortcut(ui.Cmd, ui.KeyEnter) && !c.ShortcutRepeated() {
+		p.write(p.preview.ID, false)
+		return
+	}
+	if c.Shortcut(0, ui.KeyEnter) {
+		p.write(p.preview.ID, true)
+		return
+	}
+	pad := float32(d.SpaceL)
+	if p.quickLook.NativeView() != 0 {
+		pad = d.SpaceM
+	}
+	ui.Column(c).Fill().Radius(d.RadiusL).Clip().Background(ui.Hex(p.colors.Surface)).Border(1, ui.Hex(p.colors.Border)).TextColor(ui.Hex(p.colors.Text)).Padding(pad).Children(func() {
 		if p.quickLook.NativeView() != 0 {
 			ui.NativeView(c, &p.quickLook).Label("图片快速查看").FillWidth().Grow(1).Radius(d.RadiusM).Clip()
 		} else {
 			p.body(c, &p.preview, p.previewText, true)
 		}
-		size := fmt.Sprintf("%d 字符", utf8.RuneCountInString(p.previewText))
-		if p.preview.Kind == "image" || p.preview.Kind == "files" {
-			size = fmt.Sprintf("%d 字节", p.previewBytes)
-		}
-		status := "普通记录"
-		if p.preview.Tabs[store.FavoriteTab] {
-			status = "已收藏"
-		}
-		ui.Text(c, fmt.Sprintf("复制时间 %s · %s · %s", p.previewCreated.Format("2006-01-02 15:04"), size, status)).FontSize(d.FontCaption).TextColor(ui.Hex(p.colors.Text2))
-		ui.Row(c).Gap(d.SpaceS).Children(func() {
-			if ui.Button(c, favoriteLabel(&p.preview)).Clicked() {
-				p.membership(&p.preview, store.FavoriteTab)
-				for _, card := range p.history.Cards[store.HistoryTab] {
-					if card.ID == p.preview.ID {
-						p.preview = *card
-						break
-					}
-				}
-			}
-			if ui.Button(c, "删除").Clicked() {
-				p.askDelete(p.preview.ID)
-			}
-			if ui.Button(c, "粘贴").Clicked() {
-				p.write(p.preview.ID, true)
-			}
-			if ui.Button(c, "仅复制").Clicked() {
-				p.write(p.preview.ID, false)
-			}
-			if ui.Button(c, "关闭").Clicked() {
-				p.closePreview()
-			}
-		})
 	})
-	p.confirmDeletion(c)
 	p.showNotice(c)
 }
 

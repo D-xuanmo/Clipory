@@ -84,6 +84,14 @@ func (t *fileThumbnail) Close() error {
 var fileDecoders = make(chan struct{}, 2)
 
 func (p *Panel) fileImage(c *ui.Context, area ui.Element, card *store.Card, content string, preview bool) *fileImageResult {
+	side := d.BitmapOversample * d.CardWidth
+	if preview {
+		side = d.BitmapOversample * d.PreviewWidth
+	}
+	return p.fileImageSized(c, area, card, content, preview, side)
+}
+
+func (p *Panel) fileImageSized(c *ui.Context, area ui.Element, card *store.Card, content string, preview bool, side int) *fileImageResult {
 	stored := card.Kind == "image"
 	if !stored && card.Kind != "files" && (card.Kind != "text" || !looksLikePath(strings.TrimSpace(content))) {
 		return nil
@@ -105,10 +113,6 @@ func (p *Panel) fileImage(c *ui.Context, area ui.Element, card *store.Card, cont
 	}
 	if !truncated && path == "" && cached == "" {
 		return nil
-	}
-	side := d.BitmapOversample * d.CardWidth
-	if preview {
-		side = d.BitmapOversample * d.PreviewWidth
 	}
 	id, kind := card.ID, card.Kind
 	thumb := ui.Local(area, struct {

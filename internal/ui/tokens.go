@@ -8,6 +8,14 @@ import (
 
 const (
 	PanelHeight     = 328
+	ListPanelWidth  = 820
+	ListPanelHeight = 520
+	ListColumnWidth = 356
+	ListRowHeight   = 40
+	ListRowGap      = 2
+	ListGroupHeight = 26
+	ListIconSize    = 20
+	ListIconPixels  = BitmapOversample * ListIconSize
 	SurfaceOpacity  = .92
 	BlurRadius      = 28
 	Saturation      = 1.4

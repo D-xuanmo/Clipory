@@ -102,6 +102,10 @@ func TestSettingsControls(t *testing.T) {
 	if tt.HasText("卡片尺寸") || tt.HasText("面板高度") {
 		t.Fatal("general settings still shows size controls")
 	}
+	control(ui.RolePopUpButton, "面板布局")
+	tt.Key(0, ui.KeyEnd)
+	tt.Key(0, ui.KeyEnter)
+	want("appearance.layout", "list")
 	control(ui.RoleSwitch, "显示来源应用")
 	want("appearance.show_source", "false")
 	control(ui.RoleSwitch, "毛玻璃背景")

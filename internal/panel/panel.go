@@ -37,7 +37,7 @@ type Panel struct {
 	colors                        design.Palette
 	showSource, glass             bool
 	copyOnEnter                   bool
-	placement                     string
+	placement, layout             string
 	cursor                        mygo.Point
 	screen                        mygo.Rectangle
 	visible, quitting             bool
@@ -51,12 +51,15 @@ type Panel struct {
 	editName                      string
 	focusEditor                   bool
 	titleEdit                     *cardTitleEdit
+	detailID                      int64
+	detailText                    string
+	detailMeta                    string
+	detailCreated                 time.Time
+	detailBytes                   int
 	previewWindow                 *mygo.Window
 	previewOpen, confirmOpen      bool
 	preview                       store.Card
 	previewText                   string
-	previewCreated                time.Time
-	previewBytes                  int
 	quickLook                     quickLook
 	deleteTab, deleteClip         int64
 	notice                        string
@@ -98,7 +101,7 @@ func (p *Panel) Register() error {
 // previous shortcut registered until the replacement has been acquired.
 func (p *Panel) ApplyPreferences() error {
 	values := make(map[string]string)
-	for _, key := range []string{"hotkey.toggle", "general.position", "general.enter_action", "appearance.theme", "appearance.show_source", "appearance.vibrancy"} {
+	for _, key := range []string{"hotkey.toggle", "general.position", "general.enter_action", "appearance.layout", "appearance.theme", "appearance.show_source", "appearance.vibrancy"} {
 		value, err := p.db.Setting(ctx, key)
 		if err != nil {
 			return fmt.Errorf("%s: %w", key, err)
@@ -117,6 +120,10 @@ func (p *Panel) ApplyPreferences() error {
 	}
 	p.shortcut = newShortcut
 	p.placement = values["general.position"]
+	p.layout = values["appearance.layout"]
+	if p.layout != "list" {
+		p.layout = "card"
+	}
 	p.copyOnEnter = values["general.enter_action"] == "copy"
 	p.showSource = values["appearance.show_source"] == "true"
 	p.glass = values["appearance.vibrancy"] == "true"
@@ -186,6 +193,31 @@ func (p *Panel) Show() {
 	p.refresh()
 	p.animate(true, nil)
 }
+func (p *Panel) isList() bool { return p.layout == "list" }
+
+func (p *Panel) toggleLayout() {
+	next := "list"
+	if p.isList() {
+		next = "card"
+	}
+	if p.db != nil {
+		if err := p.db.SetSetting(ctx, "appearance.layout", next); err != nil {
+			p.report(err)
+			return
+		}
+	}
+	p.layout = next
+	p.detailID = 0
+	if i := p.index(); i >= 0 {
+		p.scrollTo(i)
+	}
+	if p.visible && p.Window != nil {
+		p.Window.SetBounds(p.bounds())
+		shape(p.Window)
+		p.Window.Invalidate()
+	}
+}
+
 func (p *Panel) bounds() mygo.Rectangle {
 	area := p.screen
 	marginX := min(design.SpaceM, max(0, (area.Width-1)/2))
@@ -194,6 +226,16 @@ func (p *Panel) bounds() mygo.Rectangle {
 	area.Y += marginY
 	area.Width -= 2 * marginX
 	area.Height -= 2 * marginY
+	if p.isList() {
+		width := min(area.Width, design.ListPanelWidth)
+		height := min(area.Height, design.ListPanelHeight)
+		return mygo.Rectangle{
+			X:      area.X + (area.Width-width)/2,
+			Y:      area.Y + (area.Height-height)/2,
+			Width:  width,
+			Height: height,
+		}
+	}
 	height := min(design.PanelHeight, area.Height)
 	b := mygo.Rectangle{X: area.X, Y: area.Y + area.Height - height, Width: area.Width, Height: height}
 	switch p.placement {
@@ -241,11 +283,15 @@ func (p *Panel) animate(open bool, after func()) {
 	p.generation++
 	generation := p.generation
 	end := p.bounds()
+	slide := float32(end.Height)
+	if p.isList() {
+		slide = min(slide, float32(design.SpaceXL))
+	}
 	duration := design.MotionFast
 	if open {
 		duration = design.MotionNormal
 		p.Window.SetOpacity(0)
-		p.Window.SetBounds(mygo.Rectangle{X: end.X, Y: end.Y + end.Height, Width: end.Width, Height: end.Height})
+		p.Window.SetBounds(mygo.Rectangle{X: end.X, Y: end.Y + int(math.Round(float64(slide))), Width: end.Width, Height: end.Height})
 		shape(p.Window)
 		p.Window.Show()
 	}
@@ -261,7 +307,7 @@ func (p *Panel) animate(open bool, after func()) {
 			fraction = 1 - fraction
 		}
 		r := end
-		r.Y += int(math.Round(float64(float32(r.Height) * (1 - fraction))))
+		r.Y += int(math.Round(float64(slide * (1 - fraction))))
 		p.Window.SetBounds(r)
 		p.Window.SetOpacity(float64(fraction))
 		if elapsed < 1 {
@@ -308,6 +354,7 @@ func (p *Panel) refresh() {
 		return
 	}
 	p.history = h
+	p.detailID = 0
 	if slices.IndexFunc(h.Tabs, func(t store.Tab) bool { return t.ID == p.tab }) < 0 {
 		p.tab = store.HistoryTab
 	}
@@ -335,6 +382,7 @@ func (p *Panel) switchTab(id int64) {
 	}
 	p.tab = id
 	p.selected = 0
+	p.detailID = 0
 	if cards := p.cards(); len(cards) > 0 {
 		p.selected = cards[0].ID
 	}
@@ -347,7 +395,14 @@ func (p *Panel) choose(i int) {
 	}
 	i = (i%len(cards) + len(cards)) % len(cards)
 	p.selected = cards[i].ID
+	p.scrollTo(i)
+}
+func (p *Panel) scrollTo(i int) {
 	pos := p.position()
+	if p.isList() {
+		p.scrollListTo(i, pos)
+		return
+	}
 	left := float32(i * (design.CardWidth + design.CardGap))
 	pos.X = min(pos.X, left)
 	pos.X = max(pos.X, left+design.CardWidth-float32(p.bounds().Width-2*design.SpaceL))

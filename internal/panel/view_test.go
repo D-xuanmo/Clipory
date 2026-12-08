@@ -522,18 +522,17 @@ func TestTabWorkflow(t *testing.T) {
 	check(tt.ChooseMenuItem("预览"))
 	absent("文本预览")
 	picker := tt
-	tt = ui.NewTester(p.previewView, d.PreviewWidth, d.PreviewBodyHeight+6*d.SpaceL)
-	want("文本预览")
-	want("已收藏")
-	if err := tt.Click("取消收藏"); err != nil {
-		t.Fatal(err)
-	}
-	want("普通记录")
-	if err := tt.Click("收藏"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Key(0, ui.KeyEscape)
+	tt = ui.NewTester(p.previewView, d.PreviewWidth, d.PreviewBodyHeight+2*d.SpaceL)
+	want("周会记录")
 	absent("文本预览")
+	absent("已收藏")
+	absent("取消收藏")
+	absent("仅复制")
+	absent("关闭")
+	tt.Key(0, ui.KeyEscape)
+	if p.previewOpen {
+		t.Fatal("Escape did not close preview")
+	}
 	tt = picker
 	if _, err := db.CreateTab(ctx, " 收藏 "); err == nil {
 		t.Fatal("allowed duplicate built-in name")
@@ -701,5 +700,134 @@ func TestTabScrollAndSelection(t *testing.T) {
 	tt.Key(0, ui.KeyEscape)
 	if p.editID != 0 || !p.visible || tt.HasText("草稿") {
 		t.Fatal("Escape did not cancel inline editing")
+	}
+}
+
+func TestListModeLayoutAndPreview(t *testing.T) {
+	dir := t.TempDir()
+	db, err := store.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	now := time.Now()
+	longTail := "TAIL-FULL-CONTENT-VISIBLE"
+	longText := strings.Repeat("这是一段用于验证完整预览的长文本内容。", 40) + longTail
+	if len(longText) <= 512 {
+		t.Fatalf("test text too short: %d", len(longText))
+	}
+	idOld, err := db.Capture(ctx, core.Sample{Text: longText, Source: core.Source{App: "VS Code"}}, "", now.Add(-2*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Capture(ctx, core.Sample{Text: "#5B8CFF", Source: core.Source{App: "Figma"}}, "", now.Add(-30*time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 16; i++ {
+		if _, err := db.Capture(ctx, core.Sample{Text: fmt.Sprintf("列表记录 %02d", i), Source: core.Source{App: "Finder"}}, "", now.Add(time.Duration(i)*time.Second)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	p := &Panel{
+		db: db, dir: dir, visible: true, tab: store.HistoryTab, showSource: true,
+		placement: "bottom", layout: "card", colors: d.Dark,
+		scroll: map[int64]*ui.ScrollState{}, images: map[string]*ui.Bitmap{},
+		screen: mygo.Rectangle{X: 100, Y: 50, Width: 1440, Height: 900},
+		cursor: mygo.Point{X: 200, Y: 200},
+	}
+	p.refresh()
+
+	// Toggle from card mode to list mode via toolbar button.
+	cardBounds := p.bounds()
+	tt := ui.NewTester(p.view, cardBounds.Width, cardBounds.Height)
+	if err := tt.Click("切换为列表模式"); err != nil {
+		t.Fatal(err)
+	}
+	if !p.isList() {
+		t.Fatal("toolbar button did not switch to list mode")
+	}
+	if got, err := db.Setting(ctx, "appearance.layout"); err != nil || got != "list" {
+		t.Fatalf("persisted appearance.layout=%q, err=%v", got, err)
+	}
+
+	// List mode must always center regardless of placement setting.
+	for _, place := range []string{"bottom", "center", "cursor"} {
+		p.placement = place
+		b := p.bounds()
+		wantX := p.screen.X + (p.screen.Width-d.ListPanelWidth)/2
+		wantY := p.screen.Y + (p.screen.Height-d.ListPanelHeight)/2
+		if b.Width != d.ListPanelWidth || b.Height != d.ListPanelHeight || b.X != wantX || b.Y != wantY {
+			t.Fatalf("placement=%s list bounds=%+v, want centered %dx%d at (%d,%d)", place, b, d.ListPanelWidth, d.ListPanelHeight, wantX, wantY)
+		}
+	}
+
+	listBounds := p.bounds()
+	tt = ui.NewTester(p.view, listBounds.Width, listBounds.Height)
+	listPane, hasList := tt.Find("记录列表")
+	detailPane, hasDetail := tt.Find("内容预览")
+	if !hasList || !hasDetail || listPane.X+listPane.W > detailPane.X+1 {
+		t.Fatalf("expected dual-pane layout: list=%+v detail=%+v", listPane, detailPane)
+	}
+	if !tt.HasText("列表记录 15") || !tt.HasText("仅复制") || !tt.HasText("粘贴") {
+		t.Fatalf("missing list or preview controls: %v", tt.Texts())
+	}
+
+	// Navigating down through the list should scroll vertically and load full text in the preview pane.
+	for range len(p.cards()) - 1 {
+		tt.Key(0, ui.KeyDown)
+	}
+	if p.selected != idOld {
+		t.Fatalf("selected=%d, want oldest record %d", p.selected, idOld)
+	}
+	if p.position().Y <= 0 {
+		t.Fatalf("expected vertical scroll offset > 0, got %f", p.position().Y)
+	}
+	tt.Frame()
+	if !strings.Contains(p.detailText, longTail) {
+		t.Fatal("preview pane did not load full text beyond 512-byte excerpt")
+	}
+	if !tt.HasText("VS Code") {
+		t.Fatalf("preview pane missing source app name: %v", tt.Texts())
+	}
+
+	// Favorite shortcut and right-pane unfavorite action stay in sync.
+	tt.Key(ui.Cmd, ui.KeyP)
+	if !p.cards()[p.index()].Tabs[store.FavoriteTab] || !tt.HasText("已收藏") {
+		t.Fatal("Cmd+P did not favorite selected record in list mode")
+	}
+	if err := tt.Click("取消收藏"); err != nil {
+		t.Fatal(err)
+	}
+	if p.cards()[p.index()].Tabs[store.FavoriteTab] || !tt.HasText("普通记录") {
+		t.Fatal("preview unfavorite button did not update selected record")
+	}
+
+	// Right-pane copy-only button writes clipboard and closes panel.
+	var copied []int64
+	p.writeClip = func(_ string, clip core.Clip) error {
+		copied = append(copied, clip.ID)
+		return nil
+	}
+	if err := tt.Click("仅复制"); err != nil {
+		t.Fatal(err)
+	}
+	if len(copied) != 1 || copied[0] != idOld || p.visible {
+		t.Fatalf("detail copy button: copied=%v visible=%t", copied, p.visible)
+	}
+
+	// Reopen and switch back to card mode.
+	p.visible = true
+	tt.Frame()
+	if err := tt.Click("切换为卡片模式"); err != nil {
+		t.Fatal(err)
+	}
+	if p.isList() {
+		t.Fatal("toolbar button did not switch back to card mode")
+	}
+	if got, err := db.Setting(ctx, "appearance.layout"); err != nil || got != "card" {
+		t.Fatalf("persisted appearance.layout=%q, err=%v", got, err)
 	}
 }

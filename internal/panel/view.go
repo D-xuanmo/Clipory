@@ -30,6 +30,13 @@ func (p *Panel) view(c *ui.Context) {
 	}
 	root := ui.Column(c).Fill().Radius(d.RadiusL).Clip().PaddingTop(d.SpaceM).Background(surface).TextColor(ui.Hex(p.colors.Text)).FontSize(d.FontBody)
 	root.Children(func() {
+		if p.isList() {
+			ui.Column(c).Grow(1).MinHeight(0).Children(func() {
+				p.toolbar(c, w)
+				p.listView(c, w, h)
+			})
+			return
+		}
 		content := func() {
 			p.toolbar(c, w)
 			p.strip(c, w)
@@ -94,6 +101,9 @@ func (p *Panel) keys(c *ui.Context) {
 		}
 	}
 	for _, k := range []ui.Key{ui.KeyLeft, ui.KeyRight, ui.KeyUp, ui.KeyDown, ui.KeyEnter} {
+		if p.isList() && p.search.Focused(c) && (k == ui.KeyLeft || k == ui.KeyRight) {
+			continue
+		}
 		if c.Shortcut(0, k) {
 			p.navigate(k)
 		}
@@ -130,15 +140,27 @@ func (p *Panel) navigate(k ui.Key) bool {
 }
 
 var settingsIcon = glyph("none", "M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-2.7 1.1V21a2 2 0 1 1-4 0v-.1A1.6 1.6 0 0 0 7.5 19.4l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1A1.6 1.6 0 0 0 3 15H3a2 2 0 1 1 0-4h.1A1.6 1.6 0 0 0 4.6 8.5l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1A1.6 1.6 0 0 0 10 4.6V4a2 2 0 1 1 4 0v.1a1.6 1.6 0 0 0 2.5 1.4l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0 1.1 2.7H21a2 2 0 1 1 0 4h-.1a1.6 1.6 0 0 0-1.5 1Z")
+var listModeIcon = glyph("none", "M4 6h16 M4 12h16 M4 18h16")
+var cardModeIcon = glyph("none", "M3 5h5v14H3z M10 5h5v14h-5z M17 5h4v14h-4z")
 
 func (p *Panel) toolbar(c *ui.Context, w float32) {
 	ui.Row(c).FillWidth().Height(2*d.SpaceXL).Padding(0, d.SpaceL).AlignItems(ui.Center).Gap(d.SpaceM).Children(func() {
-		field := ui.TextInputBase(c.Key("search"), &p.query).Bind(&p.search).Label("搜索剪切板").Placeholder("搜索剪切板…").Width(min(d.SearchMaxWidth, w*d.SearchWidthFraction)).Height(2*d.SpaceL).Shrink(0).Padding(0, d.SpaceM).Radius(d.RadiusM).Background(ui.Hex(p.colors.Surface2)).TextColor(ui.Hex(p.colors.Text)).CaretColor(ui.Hex(p.colors.Accent)).PlaceholderColor(ui.Hex(p.colors.Text3))
+		searchWidth := min(d.SearchMaxWidth, w*d.SearchWidthFraction)
+		if p.isList() {
+			searchWidth = min(280, w*0.34)
+		}
+		field := ui.TextInputBase(c.Key("search"), &p.query).Bind(&p.search).Label("搜索剪切板").Placeholder("搜索剪切板…").Width(searchWidth).Height(2*d.SpaceL).Shrink(0).Padding(0, d.SpaceM).Radius(d.RadiusM).Background(ui.Hex(p.colors.Surface2)).TextColor(ui.Hex(p.colors.Text)).CaretColor(ui.Hex(p.colors.Accent)).PlaceholderColor(ui.Hex(p.colors.Text3))
 		field.OnTextKey(func(k ui.TextKey) bool {
 			if k.Mods == ui.Cmd {
 				return p.cardCommand(k.Key)
 			}
-			return k.Mods == 0 && p.navigate(k.Key)
+			if k.Mods != 0 {
+				return false
+			}
+			if p.isList() && (k.Key == ui.KeyLeft || k.Key == ui.KeyRight) {
+				return false
+			}
+			return p.navigate(k.Key)
 		})
 		if !field.Composing() && p.editID == 0 && p.titleEdit == nil && !p.previewOpen && !p.confirmOpen {
 			p.keys(c)
@@ -149,7 +171,8 @@ func (p *Panel) toolbar(c *ui.Context, w float32) {
 			field.Border(1, ui.Hex(p.colors.Border))
 		}
 		if field.Changed() {
-			p.position().X = 0
+			pos := p.position()
+			pos.X, pos.Y = 0, 0
 			p.refresh()
 		}
 		ui.ScrollHorizontal(c).Grow(1).MinWidth(0).Scrollbars(false).Children(func() {
@@ -174,18 +197,33 @@ func (p *Panel) toolbar(c *ui.Context, w float32) {
 				}
 			})
 		})
-		if p.OpenSettings != nil {
-			button := ui.ButtonBase(c.Key("settings")).Label("设置").Tooltip("设置").Size(40, 40).Shrink(0).Center()
-			color := p.colors.Text2
-			if button.Hovered() || button.FocusVisible() {
-				color = p.colors.Accent
+		ui.Row(c).AlignItems(ui.Center).Gap(d.SpaceXS).Shrink(0).Children(func() {
+			layoutIcon, layoutLabel := listModeIcon, "切换为列表模式"
+			if p.isList() {
+				layoutIcon, layoutLabel = cardModeIcon, "切换为卡片模式"
 			}
-			button.Children(func() { ui.Icon(c, settingsIcon).Size(d.ToolbarIconSize, d.ToolbarIconSize).TextColor(ui.Hex(color)) })
-			if button.Clicked() {
-				p.hide(nil)
-				p.OpenSettings()
+			toggle := ui.ButtonBase(c.Key("layout-toggle")).KeepFocus().Label(layoutLabel).Tooltip(layoutLabel).Size(40, 40).Shrink(0).Center()
+			toggleColor := p.colors.Text2
+			if toggle.Hovered() || toggle.FocusVisible() {
+				toggleColor = p.colors.Accent
 			}
-		}
+			toggle.Children(func() { ui.Icon(c, layoutIcon).Size(d.ToolbarIconSize, d.ToolbarIconSize).TextColor(ui.Hex(toggleColor)) })
+			if toggle.Clicked() {
+				p.toggleLayout()
+			}
+			if p.OpenSettings != nil {
+				button := ui.ButtonBase(c.Key("settings")).Label("设置").Tooltip("设置").Size(40, 40).Shrink(0).Center()
+				color := p.colors.Text2
+				if button.Hovered() || button.FocusVisible() {
+					color = p.colors.Accent
+				}
+				button.Children(func() { ui.Icon(c, settingsIcon).Size(d.ToolbarIconSize, d.ToolbarIconSize).TextColor(ui.Hex(color)) })
+				if button.Clicked() {
+					p.hide(nil)
+					p.OpenSettings()
+				}
+			}
+		})
 	})
 }
 func (p *Panel) tabEditor(c *ui.Context) {

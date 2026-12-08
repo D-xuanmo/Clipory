@@ -54,6 +54,7 @@ func (w *Window) general(c *ui.Context) {
 		}
 	})
 	w.choice(c, "general.enter_action", "回车行为", option{"paste", "粘贴到前台应用"}, option{"copy", "仅复制"})
+	w.choice(c, "appearance.layout", "面板布局", option{"card", "卡片"}, option{"list", "列表"})
 	w.choice(c, "general.position", "面板位置", option{"bottom", "屏幕底部"}, option{"center", "屏幕居中"}, option{"cursor", "跟随光标"})
 	w.choice(c, "appearance.theme", "主题", option{"dark", "深色"}, option{"light", "浅色"}, option{"auto", "跟随系统"})
 	w.toggle(c, "appearance.show_source", "显示来源应用")
