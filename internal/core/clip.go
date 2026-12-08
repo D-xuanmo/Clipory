@@ -35,7 +35,7 @@ func (p CapturePolicy) AllowsSource(s Source) bool {
 	if len(p.IgnoredApps) == 0 {
 		return true
 	}
-	if s.Inferred || (s.App == "" && s.BundleID == "" && s.Path == "") {
+	if s.App == "" && s.BundleID == "" && s.Path == "" {
 		return false
 	}
 	return !s.MatchesIgnoredApps(p.IgnoredApps)
@@ -43,7 +43,7 @@ func (p CapturePolicy) AllowsSource(s Source) bool {
 
 type Source struct {
 	App, BundleID, Path string
-	// A foreground app can label a card, but cannot rule out an ignored background writer.
+	// The foreground application is an estimate when the clipboard has no source marker.
 	Inferred bool
 }
 

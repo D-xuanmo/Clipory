@@ -42,11 +42,14 @@ func TestPolicyGuardsQueuedSamples(t *testing.T) {
 	set("privacy.ignored_apps", "com.example.other\n COM.EXAMPLE.APP ")
 	check(clip, false)
 	check(core.Sample{Text: "unknown source"}, false)
-	set("privacy.ignored_apps", "com.example.other")
+	set("privacy.ignored_apps", "com.apple.Passwords")
 	check(clip, true)
+	passwords := core.Source{App: "密码", BundleID: "com.apple.Passwords"}
+	check(core.Sample{Text: "marked source", Source: passwords}, false)
+	passwords.Inferred = true
+	check(core.Sample{Text: "foreground source", Source: passwords}, false)
+	check(core.Sample{Text: "unknown source"}, false)
 	inferred := core.Sample{Text: "ordinary copy", Source: core.Source{App: "Foreground", Inferred: true}}
-	check(inferred, false)
-	set("privacy.ignored_apps", "")
 	check(inferred, true)
 	history, err := s.PanelHistory(ctx, "Foreground")
 	if err != nil || len(history.Cards[HistoryTab]) != 1 || history.Cards[HistoryTab][0].App != "Foreground" {

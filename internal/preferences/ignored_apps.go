@@ -50,7 +50,7 @@ func (w *Window) ignoredApplications(c *ui.Context) {
 	settingRow(c.Key("ignoredApps")).Children(func() {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
 			ui.Text(c, "应用过滤").Role(ui.RoleHeading).Level(2).FontSize(15).FontWeight(600)
-			ui.Text(c, "添加后，来自该应用或来源不明的复制内容都会被忽略。").FontSize(13).TextColor(ui.Hex(palette(c).Text2))
+			ui.Text(c, "添加后，跳过所选应用和无法识别来源的复制内容。").FontSize(13).TextColor(ui.Hex(palette(c).Text2))
 		})
 		if ui.Button(c, "添加应用…").Clicked() {
 			w.chooseIgnoredApps()
