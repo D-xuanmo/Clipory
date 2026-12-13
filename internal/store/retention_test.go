@@ -129,9 +129,18 @@ func TestRetentionAndAttachmentCleanup(t *testing.T) {
 		return id
 	}
 	first := add(img, old)
-	second := add(img, old.Add(time.Minute))
 	record, err := s.Clip(ctx, first)
 	if err != nil {
+		t.Fatal(err)
+	}
+	// Simulate a second row sharing the same blob (e.g. from pre-dedup history).
+	var second int64
+	if err = s.db.QueryRowContext(ctx, `UPDATE settings SET value=1+max(CAST(value AS INTEGER),(SELECT coalesce(max(id),0) FROM clips)) WHERE key='history.last_id' RETURNING value`).Scan(&second); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.db.ExecContext(ctx, `INSERT INTO clips(id,content,kind,content_hash,byte_size,meta_json,created_at,last_used_at)
+		VALUES(?,?,?,?,?,?,?,?)`,
+		second, record.Content, record.Kind, record.Hash, record.Bytes, record.Meta, old.Add(time.Minute).UnixMilli(), old.Add(time.Minute).UnixMilli()); err != nil {
 		t.Fatal(err)
 	}
 	if err = s.AddToTab(ctx, FavoriteTab, second); err != nil {

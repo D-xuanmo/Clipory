@@ -97,10 +97,14 @@ func (s *Store) Capture(ctx context.Context, sample core.Sample, iconKey string,
 		return 0, nil
 	}
 	var id int64
-	err = tx.QueryRowContext(ctx, `SELECT id FROM clips WHERE content_hash=? AND deleted_at IS NULL AND last_used_at BETWEEN ? AND ? ORDER BY last_used_at DESC,id DESC LIMIT 1`, c.Hash, t-core.DedupWindow.Milliseconds(), t).Scan(&id)
+	err = tx.QueryRowContext(ctx, `SELECT id FROM clips WHERE content_hash=? AND deleted_at IS NULL ORDER BY last_used_at DESC,id DESC LIMIT 1`, c.Hash).Scan(&id)
 	switch {
 	case err == nil:
-		_, err = tx.ExecContext(ctx, "UPDATE clips SET last_used_at=?,use_count=use_count+1 WHERE id=?", t, id)
+		if c.SourceApp != "" || c.BundleID != "" {
+			_, err = tx.ExecContext(ctx, "UPDATE clips SET last_used_at=max(last_used_at,?),use_count=use_count+1,source_app=?,source_bundle_id=?,icon_key=? WHERE id=?", t, c.SourceApp, c.BundleID, iconKey, id)
+		} else {
+			_, err = tx.ExecContext(ctx, "UPDATE clips SET last_used_at=max(last_used_at,?),use_count=use_count+1 WHERE id=?", t, id)
+		}
 	case errors.Is(err, sql.ErrNoRows):
 		if c.Kind == "image" && len(sample.SVG) > 0 {
 			c.Content, err = saveSVG(s.dir, sample.SVG)

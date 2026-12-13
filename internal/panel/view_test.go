@@ -343,7 +343,8 @@ func TestCardHoverLayout(t *testing.T) {
 		return r
 	}
 	tile, title, icon, body := rect("文本卡片"), rect(card.CustomTitle), rect("Finder首字符图标"), rect("示例正文")
-	if title.X != body.X || icon.X+icon.W != body.X+body.W || icon.W != d.SourceIconSize {
+	// The title follows the kind glyph, which starts at the body's left edge.
+	if title.X <= body.X || title.X > body.X+d.KindIconSize+d.SpaceS || icon.X+icon.W != body.X+body.W || icon.W != d.SourceIconSize {
 		t.Fatalf("misaligned header: title=%v icon=%v body=%v", title, icon, body)
 	}
 	for _, hover := range []bool{true, false} {
@@ -406,6 +407,26 @@ func TestTabWorkflow(t *testing.T) {
 	if !found || gear.W < 40 || gear.H < 40 {
 		t.Fatalf("settings target too small: %+v", gear)
 	}
+	if _, hasUpdate := tt.Find("发现新版本"); hasUpdate {
+		t.Fatal("update button should stay hidden when no update is available")
+	}
+	updated := 0
+	p.AvailableVersion = func() string { return "0.0.9" }
+	p.TriggerUpdate = func() { updated++ }
+	tt.Frame()
+	updateBtn, hasUpdate := tt.Find("发现新版本")
+	gear, found = tt.Find("设置")
+	if !hasUpdate || !found || updateBtn.X+updateBtn.W > gear.X+1 {
+		t.Fatalf("update icon must sit to the left of settings: update=%v gear=%v", updateBtn, gear)
+	}
+	check(tt.Click("发现新版本"))
+	if updated != 1 || p.visible {
+		t.Fatalf("clicking update icon did not trigger update and hide panel: updated=%d visible=%t", updated, p.visible)
+	}
+	p.AvailableVersion = nil
+	p.visible = true
+	tt.Frame()
+	gear, _ = tt.Find("设置")
 	if gear.Y < d.SpaceM {
 		t.Fatalf("toolbar needs top padding: settings button at y=%v", gear.Y)
 	}
@@ -820,6 +841,10 @@ func TestListModeLayoutAndPreview(t *testing.T) {
 
 	// Reopen and switch back to card mode.
 	p.visible = true
+	p.refresh()
+	if p.cards()[0].ID != idOld {
+		t.Fatalf("reused clip %d did not move to front; first=%d", idOld, p.cards()[0].ID)
+	}
 	tt.Frame()
 	if err := tt.Click("切换为卡片模式"); err != nil {
 		t.Fatal(err)

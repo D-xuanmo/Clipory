@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/D-xuanmo/Clipory/internal/core"
+	"github.com/D-xuanmo/Clipory/internal/i18n"
 	"github.com/D-xuanmo/Clipory/internal/settings"
 	design "github.com/D-xuanmo/Clipory/internal/ui"
 	"github.com/egoist/mygo"
@@ -46,32 +47,32 @@ func loadIgnoredAppDisplay(entry string) ignoredAppDisplay {
 	return app
 }
 
-func (w *Window) ignoredApplications(c *ui.Context) {
-	settingRow(c.Key("ignoredApps")).Children(func() {
-		ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-			ui.Text(c, "应用过滤").Role(ui.RoleHeading).Level(2).FontSize(15).FontWeight(600)
-			ui.Text(c, "添加后，跳过所选应用和无法识别来源的复制内容。").FontSize(13).TextColor(ui.Hex(palette(c).Text2))
-		})
-		if ui.Button(c, "添加应用…").Clicked() {
+func (w *Window) ignoredApplications(c *ui.Context, pal prefsPalette) {
+	entries := settings.ParseIgnoredApps(w.values[ignoredAppsKey])
+	settingRow(c, pal, i18n.T("已过滤应用", "Filtered Apps"), "", func() {
+		if len(entries) > 0 {
+			pillBadge(c, i18n.Tf("%d 个", "%d", len(entries)), pal.subtle, pal.text2)
+		}
+		if actionButton(c, pal, "addIgnoredApp", i18n.T("添加应用…", "Add Apps…"), btnSecondary).Clicked() {
 			w.chooseIgnoredApps()
 		}
 	})
-	entries := settings.ParseIgnoredApps(w.values[ignoredAppsKey])
 	for i, entry := range entries {
 		app, ok := w.ignoredAppDetails[entry]
 		if !ok {
 			app = loadIgnoredAppDisplay(entry)
 			w.ignoredAppDetails[entry] = app
 		}
+		rowDivider(c, pal)
 		remove := false
-		settingRow(c.Key(i)).Children(func() {
+		ui.Row(c.Key(i)).FillWidth().MinHeight(42).Padding(7, 0).AlignItems(ui.Center).Gap(10).Children(func() {
 			if app.icon != nil {
-				ui.Image(c, app.icon).Size(ignoredAppIconSize, ignoredAppIconSize).Shrink(0).Label(app.name + "图标")
+				ui.Image(c, app.icon).Size(ignoredAppIconSize, ignoredAppIconSize).Radius(5).Clip().Shrink(0).Label(i18n.Tf("%s图标", "%s icon", app.name))
 			} else {
-				ui.Box(c).Size(ignoredAppIconSize, ignoredAppIconSize).Shrink(0).AccessHidden(true)
+				ui.Box(c).Size(ignoredAppIconSize, ignoredAppIconSize).Radius(5).Background(pal.subtle).Shrink(0).AccessHidden(true)
 			}
-			ui.Text(c, app.name).FontSize(14).Grow(1).MinWidth(0).Tooltip(entry)
-			remove = ui.Button(c, "移除").Label("移除 " + app.name).Clicked()
+			ui.Text(c, app.name).FontSize(13).FontWeight(500).TextColor(pal.text).Grow(1).MinWidth(0).Tooltip(entry)
+			remove = actionButton(c, pal, "removeApp", i18n.T("移除", "Remove"), btnDestructive).Label(i18n.Tf("移除 %s", "Remove %s", app.name)).Clicked()
 		})
 		if remove {
 			w.save(ignoredAppsKey, strings.Join(slices.Delete(entries, i, i+1), "\n"))
@@ -95,7 +96,7 @@ func (w *Window) addIgnoredApps(paths []string) {
 			entry = path
 		}
 		if strings.ContainsAny(entry, "\r\n") || strings.TrimSpace(entry) != entry {
-			w.fail(fmt.Errorf("无法保存应用 %q，应用标识包含不支持的空白字符", source.App))
+			w.fail(fmt.Errorf(i18n.T("无法保存应用 %q，应用标识包含不支持的空白字符", "Cannot save app %q: identifier contains unsupported whitespace"), source.App))
 			return
 		}
 		entries = append(entries, entry)

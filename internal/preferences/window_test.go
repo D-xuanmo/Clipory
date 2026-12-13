@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/D-xuanmo/Clipory/internal/i18n"
 	"github.com/D-xuanmo/Clipory/internal/settings"
 	"github.com/D-xuanmo/Clipory/internal/store"
 	design "github.com/D-xuanmo/Clipory/internal/ui"
@@ -54,12 +55,14 @@ func TestSettingsControls(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
+	i18n.Set(i18n.ModeZH)
+	t.Cleanup(func() { i18n.Set(i18n.ModeZH) })
 	w := New(db, func() error { return nil })
 	w.values = settings.Defaults()
 	w.checks = make(map[string]*bool)
 	w.selections = make(map[string]*string)
 	w.loaded = true
-	tt := ui.NewTester(w.view, 720, 500)
+	tt := ui.NewTester(w.view, 780, 700)
 	if tt.HasText("粘贴后自动关闭") {
 		t.Fatal("general settings still offers the retired paste option")
 	}
@@ -86,6 +89,24 @@ func TestSettingsControls(t *testing.T) {
 		}
 	}
 	click("录制全局热键")
+	if !w.recording || !tt.HasText("按下组合键 · Esc 取消") {
+		t.Fatal("clicking shortcut button did not immediately enter recording state")
+	}
+	tt.Key(0, ui.KeyEscape)
+	if w.recording || tt.HasText("按下组合键 · Esc 取消") {
+		t.Fatal("Escape did not cancel shortcut recording")
+	}
+	click("录制全局热键")
+	click("录制全局热键")
+	if w.recording {
+		t.Fatal("clicking shortcut button a second time did not cancel recording")
+	}
+	click("录制全局热键")
+	tt.ClickAt(260, 20) // Click outside the button to cancel recording.
+	if w.recording {
+		t.Fatal("clicking outside did not cancel shortcut recording")
+	}
+	click("录制全局热键")
 	tt.Key(ui.Ctrl|ui.Alt, ui.KeyJ)
 	want("hotkey.toggle", "Ctrl+Alt+J")
 	lastY := float32(-1)
@@ -102,18 +123,26 @@ func TestSettingsControls(t *testing.T) {
 	if tt.HasText("卡片尺寸") || tt.HasText("面板高度") {
 		t.Fatal("general settings still shows size controls")
 	}
-	control(ui.RolePopUpButton, "面板布局")
-	tt.Key(0, ui.KeyEnd)
-	tt.Key(0, ui.KeyEnter)
+	click("列表")
 	want("appearance.layout", "list")
 	control(ui.RoleSwitch, "显示来源应用")
 	want("appearance.show_source", "false")
 	control(ui.RoleSwitch, "毛玻璃背景")
 	want("appearance.vibrancy", "false")
-	control(ui.RolePopUpButton, "主题")
-	tt.Key(0, ui.KeyEnd)
-	tt.Key(0, ui.KeyEnter)
-	want("appearance.theme", "auto")
+	click("浅色")
+	want("appearance.theme", "light")
+	click("深色")
+	want("appearance.theme", "dark")
+	click("English")
+	want("appearance.language", "en")
+	if !tt.HasText("General") || !tt.HasText("Appearance & Display") {
+		t.Fatalf("switching to English did not update settings UI: %v", tt.Texts())
+	}
+	click("简体中文")
+	want("appearance.language", "zh")
+	if !tt.HasText("通用") || !tt.HasText("外观与显示") {
+		t.Fatalf("switching back to Chinese did not update settings UI: %v", tt.Texts())
+	}
 	click("Tab 管理")
 	click("新分区名称")
 	tt.Type("工作")
@@ -163,6 +192,19 @@ func TestSettingsControls(t *testing.T) {
 	if _, ok := tt.AccessByRole(ui.RoleButton, "检查更新"); !ok {
 		t.Fatal("about page is missing the update check")
 	}
+	checked := 0
+	w.Updates.AvailableVersion = func() string { return "0.0.9" }
+	w.Updates.Check = func() { checked++ }
+	tt.Frame()
+	if !tt.HasText("发现新版本 v0.0.9") || !tt.HasText("v0.0.9") {
+		t.Fatalf("about page did not render Tarsier-style update badge: %v", tt.Texts())
+	}
+	click("立即更新")
+	if checked != 1 {
+		t.Fatalf("Update Now button did not trigger check/install: checked=%d", checked)
+	}
+	w.Updates.AvailableVersion = nil
+	tt.Frame()
 	tt.FailOpenURL(errors.New("no browser"))
 	control(ui.RoleLink, repositoryURL)
 	if !tt.HasText("无法打开仓库地址") {

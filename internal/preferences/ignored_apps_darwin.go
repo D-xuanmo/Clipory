@@ -4,6 +4,7 @@ import (
 	"errors"
 	"path/filepath"
 
+	"github.com/D-xuanmo/Clipory/internal/i18n"
 	"github.com/ebitengine/purego/objc"
 )
 
@@ -18,7 +19,7 @@ func (w *Window) chooseIgnoredApps() {
 	bundleType := applicationBundleType()
 	panel := objc.ID(objc.GetClass("NSOpenPanel")).Send(sel("openPanel"))
 	if panel == 0 || bundleType == 0 {
-		w.fail(errors.New("无法打开系统应用选择器"))
+		w.fail(errors.New(i18n.T("无法打开系统应用选择器", "Unable to open the system app picker")))
 		return
 	}
 	panel.Send(sel("setAllowedContentTypes:"), objc.ID(objc.GetClass("NSArray")).Send(sel("arrayWithObject:"), bundleType))
@@ -26,8 +27,8 @@ func (w *Window) chooseIgnoredApps() {
 	panel.Send(sel("setCanChooseDirectories:"), false)
 	panel.Send(sel("setTreatsFilePackagesAsDirectories:"), false)
 	panel.Send(sel("setAllowsMultipleSelection:"), true)
-	panel.Send(sel("setTitle:"), appString("选择要忽略的应用"))
-	panel.Send(sel("setPrompt:"), appString("添加"))
+	panel.Send(sel("setTitle:"), appString(i18n.T("选择要忽略的应用", "Select Apps to Ignore")))
+	panel.Send(sel("setPrompt:"), appString(i18n.T("添加", "Add")))
 	panel.Send(sel("setDirectoryURL:"), objc.ID(objc.GetClass("NSURL")).Send(sel("fileURLWithPath:"), appString("/Applications")))
 
 	panel.Send(sel("retain"))

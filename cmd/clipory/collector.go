@@ -13,6 +13,7 @@ import (
 	"github.com/D-xuanmo/Clipory/assets"
 	"github.com/D-xuanmo/Clipory/internal/clipboard"
 	"github.com/D-xuanmo/Clipory/internal/core"
+	"github.com/D-xuanmo/Clipory/internal/i18n"
 	"github.com/D-xuanmo/Clipory/internal/panel"
 	"github.com/D-xuanmo/Clipory/internal/preferences"
 	"github.com/D-xuanmo/Clipory/internal/store"
@@ -49,8 +50,15 @@ func collect(dir string) error {
 		return err
 	}
 	defer db.Close()
+	if lang, err := db.Setting(context.Background(), "appearance.language"); err == nil {
+		i18n.Set(lang)
+	}
+	updaterLang := "zh-CN"
+	if i18n.IsEnglish() {
+		updaterLang = "en"
+	}
 	mygo.Use(native.New(updater.Options{
-		Icon: assets.AppIcon, Language: "zh-CN",
+		Icon: assets.AppIcon, Language: updaterLang,
 		Strings: map[string]updater.Strings{"zh-Hans": {MenuItem: preferences.CheckForUpdatesLabel}},
 	}))
 	mygo.App.OnWindowAllClosed(func() {})
@@ -80,29 +88,35 @@ func collect(dir string) error {
 			}
 			tip := "Clipory"
 			if flag == "true" {
-				tip += "（已暂停记录）"
+				tip += i18n.T("（已暂停记录）", " (Paused)")
 			}
 			tray.SetToolTip(tip)
+			updateItem := updater.MenuItem()
+			if avail := updater.AvailableVersion(); avail != "" {
+				updateItem.Label = i18n.Tf("更新到 v%s…", "Update to v%s…", avail)
+			} else {
+				updateItem.Label = i18n.T(preferences.CheckForUpdatesLabel, "Check for Updates…")
+			}
 			items := []*mygo.MenuItem{
-				{Label: "打开 Clipory", Click: func(*mygo.MenuItem, *mygo.Window) { prefs.Dismiss(); picker.Show() }},
-				{Label: "设置…", Click: func(*mygo.MenuItem, *mygo.Window) { prefs.Show() }},
-				updater.MenuItem(),
+				{Label: i18n.T("打开 Clipory", "Open Clipory"), Click: func(*mygo.MenuItem, *mygo.Window) { prefs.Dismiss(); picker.Show() }},
+				{Label: i18n.T("设置…", "Settings…"), Click: func(*mygo.MenuItem, *mygo.Window) { prefs.Show() }},
+				updateItem,
 			}
 			if flag == "true" {
-				items = append(items, &mygo.MenuItem{Label: "已暂停记录", Disabled: true})
+				items = append(items, &mygo.MenuItem{Label: i18n.T("已暂停记录", "Recording Paused"), Disabled: true})
 			}
 			if shortcutErr != nil {
-				items = append(items, &mygo.MenuItem{Label: "快捷键不可用，请在设置中更换", Disabled: true})
+				items = append(items, &mygo.MenuItem{Label: i18n.T("快捷键不可用，请在设置中更换", "Shortcut unavailable — change in Settings"), Disabled: true})
 			}
-			items = append(items, &mygo.MenuItem{Label: "首次使用指引", Click: func(*mygo.MenuItem, *mygo.Window) { prefs.ShowOnboarding() }})
+			items = append(items, &mygo.MenuItem{Label: i18n.T("首次使用指引", "Onboarding Guide"), Click: func(*mygo.MenuItem, *mygo.Window) { prefs.ShowOnboarding() }})
 			if runtime.GOOS == "darwin" {
-				items = append(items, &mygo.MenuItem{Label: "辅助功能设置…", Click: func(*mygo.MenuItem, *mygo.Window) {
+				items = append(items, &mygo.MenuItem{Label: i18n.T("辅助功能设置…", "Accessibility Settings…"), Click: func(*mygo.MenuItem, *mygo.Window) {
 					if err := feedback.OpenAccessibilitySettings(); err != nil {
 						log.Printf("open Accessibility settings: %v", err)
 					}
 				}})
 			}
-			items = append(items, &mygo.MenuItem{Label: "退出 Clipory", Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }})
+			items = append(items, &mygo.MenuItem{Label: i18n.T("退出 Clipory", "Quit Clipory"), Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }})
 			tray.SetMenu(mygo.NewMenu(items))
 			return nil
 		}
@@ -111,9 +125,25 @@ func collect(dir string) error {
 			trayErr := refreshTray()
 			return errors.Join(shortcutErr, trayErr)
 		})
+		prefs.Updates = preferences.UpdateHooks{
+			AvailableVersion:   updater.AvailableVersion,
+			LastCheck:          updater.LastCheck,
+			Check:              updater.CheckForUpdates,
+			AutomaticChecks:    updater.AutomaticChecks,
+			SetAutomaticChecks: updater.SetAutomaticChecks,
+		}
 		picker.OpenSettings = prefs.Show
 		picker.SettingsVisible = prefs.Visible
 		picker.BeforeToggle = prefs.Dismiss
+		picker.AvailableVersion = updater.AvailableVersion
+		picker.TriggerUpdate = updater.CheckForUpdates
+		stopUpdateWatch := updater.OnChange(func() {
+			picker.Invalidate()
+			prefs.Invalidate()
+			if err := refreshTray(); err != nil {
+				log.Printf("refresh tray after update status change: %v", err)
+			}
+		})
 		if shortcutErr != nil {
 			log.Printf("register %s: %v", picker.Shortcut(), shortcutErr)
 		}
@@ -187,7 +217,14 @@ func collect(dir string) error {
 			mygo.App.Quit()
 			return
 		}
-		mygo.App.OnWillQuit(func(*mygo.QuitEvent) { picker.Shutdown(); stop(); close(pending); <-done; tray.Destroy() })
+		mygo.App.OnWillQuit(func(*mygo.QuitEvent) {
+			stopUpdateWatch()
+			picker.Shutdown()
+			stop()
+			close(pending)
+			<-done
+			tray.Destroy()
+		})
 		if !mygo.App.WasOpenedAtLogin() {
 			if seen != "true" {
 				prefs.ShowOnboarding()

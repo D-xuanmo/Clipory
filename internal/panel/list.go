@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/D-xuanmo/Clipory/internal/core"
+	"github.com/D-xuanmo/Clipory/internal/i18n"
 	"github.com/D-xuanmo/Clipory/internal/store"
 	d "github.com/D-xuanmo/Clipory/internal/ui"
 	"github.com/egoist/mygo/ui"
@@ -112,11 +113,11 @@ func (p *Panel) ensureDetail(card *store.Card) {
 
 func (p *Panel) emptyState(c *ui.Context) {
 	ui.Column(c).Grow(1).Center().Gap(d.SpaceXS).Children(func() {
-		title, detail := "这个分区还没东西", "右键任意记录 → 添加到 Tab…"
+		title, detail := i18n.T("这个分区还没东西", "This tab is empty"), i18n.T("右键任意记录 → 添加到 Tab…", "Right-click any record → Add to Tab…")
 		if p.query != "" {
-			title, detail = "没有匹配的记录", ""
+			title, detail = i18n.T("没有匹配的记录", "No matching records"), ""
 		} else if p.tab == store.HistoryTab {
-			title, detail = "剪切板还没东西", "复制一段内容后会显示在这里"
+			title, detail = i18n.T("剪切板还没东西", "Clipboard history is empty"), i18n.T("复制一段内容后会显示在这里", "Items you copy will appear here")
 		}
 		ui.Text(c, title).TextColor(ui.Hex(p.colors.Text))
 		if detail != "" {
@@ -168,7 +169,7 @@ func (p *Panel) listView(c *ui.Context, w, h float32) {
 			if end < first {
 				end = first
 			}
-			list := ui.Scroll(c.Key(fmt.Sprintf("list-%d", p.tab))).Label("记录列表").Fill().TrackScroll(pos)
+			list := ui.Scroll(c.Key(fmt.Sprintf("list-%d", p.tab))).Label(i18n.T("记录列表", "Records")).Fill().TrackScroll(pos)
 			list.Children(func() {
 				ui.Column(c).FillWidth().Padding(d.SpaceS, d.SpaceS).Children(func() {
 					if first > 0 {
@@ -181,7 +182,7 @@ func (p *Panel) listView(c *ui.Context, w, h float32) {
 								ui.Box(c).Height(d.SpaceXS).Shrink(0)
 							}
 							ui.Row(c.Key(fmt.Sprintf("grp-%d", i))).FillWidth().Height(d.ListGroupHeight).Padding(d.SpaceXS, d.SpaceS, 0, d.SpaceS).AlignItems(ui.Center).Children(func() {
-								ui.Text(c, slot.group).SingleLine().FontSize(d.FontCaption).TextColor(ui.Hex(p.colors.Text3))
+								ui.Text(c, slot.group).SingleLine().FontSize(d.FontCaption).FontWeight(600).TextColor(ui.Hex(p.colors.Text3))
 							})
 						}
 						p.listRow(c, cards[i], now)
@@ -207,15 +208,15 @@ func (p *Panel) listView(c *ui.Context, w, h float32) {
 }
 
 func (p *Panel) listRow(c *ui.Context, card *store.Card, now time.Time) {
-	kind := kinds[card.Kind]
+	kind := kindLabel(card.Kind)
 	selected := card.ID == p.selected
-	row := ui.Row(c.Key(card.ID)).Label(kind+"列表项").FillWidth().Height(d.ListRowHeight).Shrink(0).Radius(d.RadiusM).Padding(0, d.SpaceS).AlignItems(ui.Center).Gap(d.SpaceS)
+	row := ui.Row(c.Key(card.ID)).Label(i18n.Tf("%s列表项", "%s row", kind)).FillWidth().Height(d.ListRowHeight).Shrink(0).Radius(d.RadiusM).Padding(0, d.SpaceS).AlignItems(ui.Center).Gap(d.SpaceS)
 	hover := row.Hovered()
 	switch {
 	case selected:
 		row.Background(p.soft()).Border(1, ui.Hex(p.colors.Accent).Alpha(d.AccentBorderOpacity))
 	case hover:
-		row.Background(ui.Hex(p.colors.Surface2)).Border(1, ui.Transparent)
+		row.Background(ui.Hex(p.colors.Card)).Border(1, ui.Hex(p.colors.Hairline))
 	default:
 		row.Border(1, ui.Transparent)
 	}
@@ -251,7 +252,7 @@ func (p *Panel) listRowIcon(c *ui.Context, card *store.Card) {
 		box := ui.Box(c.Key(fmt.Sprintf("thumb-%d", card.ID))).Size(d.ListIconSize, d.ListIconSize).Shrink(0).Radius(d.RadiusS).Clip().Center().Background(ui.Hex(p.colors.Surface3))
 		box.Children(func() {
 			if res := p.fileImageSized(c, box, card, card.Excerpt, false, d.ListIconPixels); res != nil && res.image != nil {
-				ui.Image(c, res.image).Label("列表缩略图").Fill().Fit(ui.Contain)
+				ui.Image(c, res.image).Label(i18n.T("列表缩略图", "List thumbnail")).Fill().Fit(ui.Contain)
 			} else {
 				ui.Icon(c, imageKindIcon).Size(14, 14).TextColor(ui.Hex(p.colors.Text2))
 			}
@@ -288,7 +289,7 @@ func listSummary(card *store.Card) string {
 	}
 	switch card.Kind {
 	case "image":
-		return "图片"
+		return i18n.T("图片", "Image")
 	case "files":
 		var files []string
 		if json.Unmarshal([]byte(card.Excerpt), &files) == nil && len(files) > 0 {
@@ -297,7 +298,7 @@ func listSummary(card *store.Card) string {
 				first = files[0]
 			}
 			if len(files) > 1 {
-				return fmt.Sprintf("%s 等 %d 个文件", first, len(files))
+				return i18n.Tf("%s 等 %d 个文件", "%s and %d files", first, len(files))
 			}
 			return first
 		}
@@ -306,18 +307,18 @@ func listSummary(card *store.Card) string {
 	if collapsed != "" {
 		return collapsed
 	}
-	return cmp.Or(kinds[card.Kind], "文本")
+	return kindLabel(card.Kind)
 }
 
 func (p *Panel) listDetail(c *ui.Context, card *store.Card) {
 	detailCard := *card
 	detailCard.Meta = p.detailMeta
 
-	ui.Column(c.Key("list-detail")).Label("内容预览").Grow(1).MinWidth(0).FillHeight().Padding(d.SpaceM, d.SpaceL).Gap(d.SpaceS).Children(func() {
+	ui.Column(c.Key("list-detail")).Label(i18n.T("内容预览", "Content Preview")).Grow(1).MinWidth(0).FillHeight().Padding(d.SpaceM, d.SpaceL).Gap(d.SpaceS).Children(func() {
 		// Header: title + source app.
 		ui.Row(c).FillWidth().Height(d.SpaceXXL).AlignItems(ui.Center).Gap(d.SpaceS).Children(func() {
-			title := cmp.Or(card.CustomTitle, kinds[card.Kind])
-			ui.Text(c, title).SingleLine().Width(0).Grow(1).FontSize(d.FontSubtitle).TextColor(ui.Hex(p.colors.Text)).Tooltip(title)
+			title := cmp.Or(card.CustomTitle, kindLabel(card.Kind))
+			ui.Text(c, title).SingleLine().Width(0).Grow(1).FontSize(d.FontSubtitle).FontWeight(600).TextColor(ui.Hex(p.colors.Text)).Tooltip(title)
 			if p.showSource {
 				p.appIconSized(c, card, d.ListIconSize, d.FontCaption)
 				ui.Text(c, appName(card.App)).SingleLine().FontSize(d.FontSmall).TextColor(ui.Hex(p.colors.Text2))
@@ -325,48 +326,48 @@ func (p *Panel) listDetail(c *ui.Context, card *store.Card) {
 		})
 
 		// Body: full scrollable preview reusing card/preview body renderer.
-		ui.Column(c.Key(fmt.Sprintf("detail-body-%d", card.ID))).FillWidth().Grow(1).MinHeight(0).Padding(d.SpaceM).Radius(d.RadiusM).Background(ui.Hex(p.colors.Surface2)).Border(1, ui.Hex(p.colors.Border)).Children(func() {
+		ui.Column(c.Key(fmt.Sprintf("detail-body-%d", card.ID))).FillWidth().Grow(1).MinHeight(0).Padding(d.SpaceM).Radius(d.RadiusM).Background(ui.Hex(p.colors.Card)).Border(1, ui.Hex(p.colors.Hairline)).Shadow(0, 1, 3, 0, ui.Hex(p.colors.CardShadow)).Children(func() {
 			p.body(c, &detailCard, p.detailText, true)
 		})
 
 		// Metadata line.
-		size := fmt.Sprintf("%d 字符", utf8.RuneCountInString(p.detailText))
+		size := i18n.Tf("%d 字符", "%d chars", utf8.RuneCountInString(p.detailText))
 		if card.Kind == "image" || card.Kind == "files" {
-			size = fmt.Sprintf("%d 字节", p.detailBytes)
+			size = i18n.Tf("%d 字节", "%d bytes", p.detailBytes)
 		}
-		status := "普通记录"
+		status := i18n.T("普通记录", "Normal")
 		if card.Tabs[store.FavoriteTab] {
-			status = "已收藏"
+			status = i18n.T("已收藏", "Favorited")
 		}
-		ui.Text(c, fmt.Sprintf("复制时间 %s · %s · %s", p.detailCreated.Format("2006-01-02 15:04"), size, status)).SingleLine().FontSize(d.FontCaption).TextColor(ui.Hex(p.colors.Text3))
+		ui.Text(c, i18n.Tf("复制时间 %s · %s · %s", "Copied %s · %s · %s", p.detailCreated.Format("2006-01-02 15:04"), size, status)).SingleLine().FontSize(d.FontCaption).TextColor(ui.Hex(p.colors.Text3))
 
 		// Action bar.
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(d.SpaceS).Children(func() {
 			p.cardActions(c, card)
 			ui.Box(c).Grow(1)
-			if p.detailButton(c, "仅复制", false) {
+			if p.detailButton(c, "copy", i18n.T("仅复制", "Copy Only"), false) {
 				p.write(card.ID, false)
 			}
-			if p.detailButton(c, "粘贴", true) {
+			if p.detailButton(c, "paste", i18n.T("粘贴", "Paste"), true) {
 				p.write(card.ID, true)
 			}
 		})
 	})
 }
 
-func (p *Panel) detailButton(c *ui.Context, label string, primary bool) bool {
-	btn := ui.ButtonBase(c.Key("detail-"+label)).KeepFocus().Label(label).Height(d.SpaceXXL+d.SpaceXS).Padding(0, d.SpaceM).Radius(d.RadiusS).Center()
+func (p *Panel) detailButton(c *ui.Context, key, label string, primary bool) bool {
+	btn := ui.ButtonBase(c.Key("detail-"+key)).KeepFocus().Label(label).Height(d.SpaceXXL+d.SpaceXS).Padding(0, d.SpaceM).Radius(d.RadiusS).Center()
 	if primary {
 		btn.Background(ui.Hex(p.colors.Accent))
 		btn.Children(func() {
 			ui.Text(c, label).SingleLine().FontSize(d.FontSmall).TextColor(ui.RGB(255, 255, 255))
 		})
 	} else {
-		bg := p.colors.Surface2
+		bg := p.colors.Card
 		if btn.Hovered() {
 			bg = p.colors.Surface3
 		}
-		btn.Background(ui.Hex(bg)).Border(1, ui.Hex(p.colors.Border))
+		btn.Background(ui.Hex(bg)).Border(1, ui.Hex(p.colors.Hairline))
 		btn.Children(func() {
 			ui.Text(c, label).SingleLine().FontSize(d.FontSmall).TextColor(ui.Hex(p.colors.Text))
 		})

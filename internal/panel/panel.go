@@ -10,10 +10,12 @@ import (
 	"math"
 	"runtime"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/D-xuanmo/Clipory/internal/clipboard"
 	"github.com/D-xuanmo/Clipory/internal/core"
+	"github.com/D-xuanmo/Clipory/internal/i18n"
 	"github.com/D-xuanmo/Clipory/internal/pastekey"
 	"github.com/D-xuanmo/Clipory/internal/store"
 	design "github.com/D-xuanmo/Clipory/internal/ui"
@@ -26,6 +28,8 @@ type Panel struct {
 	OpenSettings                  func()
 	SettingsVisible               func() bool
 	BeforeToggle                  func()
+	AvailableVersion              func() string
+	TriggerUpdate                 func()
 	db                            *store.Store
 	dir                           string
 	writeClip                     func(string, core.Clip) error
@@ -101,7 +105,7 @@ func (p *Panel) Register() error {
 // previous shortcut registered until the replacement has been acquired.
 func (p *Panel) ApplyPreferences() error {
 	values := make(map[string]string)
-	for _, key := range []string{"hotkey.toggle", "general.position", "general.enter_action", "appearance.layout", "appearance.theme", "appearance.show_source", "appearance.vibrancy"} {
+	for _, key := range []string{"hotkey.toggle", "general.position", "general.enter_action", "appearance.language", "appearance.layout", "appearance.theme", "appearance.show_source", "appearance.vibrancy"} {
 		value, err := p.db.Setting(ctx, key)
 		if err != nil {
 			return fmt.Errorf("%s: %w", key, err)
@@ -120,6 +124,7 @@ func (p *Panel) ApplyPreferences() error {
 	}
 	p.shortcut = newShortcut
 	p.placement = values["general.position"]
+	i18n.Set(values["appearance.language"])
 	p.layout = values["appearance.layout"]
 	if p.layout != "list" {
 		p.layout = "card"
@@ -339,6 +344,24 @@ func (p *Panel) Captured() {
 		}
 	})
 }
+
+func (p *Panel) Invalidate() {
+	if p.Window == nil {
+		return
+	}
+	p.Window.Update(func() {
+		if p.visible && !p.quitting {
+			p.Window.Invalidate()
+		}
+	})
+}
+
+func (p *Panel) updateAvailable() string {
+	if p.AvailableVersion != nil {
+		return strings.TrimSpace(p.AvailableVersion())
+	}
+	return ""
+}
 func (p *Panel) report(err error) {
 	if err != nil {
 		log.Print(err)
@@ -419,6 +442,12 @@ func (p *Panel) write(id int64, paste bool) {
 		p.report(err)
 		return
 	}
+	if err := p.db.TouchClip(ctx, id, time.Now()); err != nil {
+		log.Printf("touch clip %d: %v", id, err)
+	}
+	for _, pos := range p.scroll {
+		pos.X, pos.Y = 0, 0
+	}
 	if !paste {
 		p.hide(nil)
 		return
@@ -427,7 +456,7 @@ func (p *Panel) write(id int64, paste bool) {
 	p.hide(func() {
 		var err error
 		if target <= 0 || p.foreground() != target {
-			err = errors.New("前台应用已切换")
+			err = errors.New(i18n.T("前台应用已切换", "Frontmost app changed"))
 		} else {
 			err = pastekey.Post()
 		}

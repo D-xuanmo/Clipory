@@ -6,6 +6,8 @@ import (
 	"errors"
 	"strings"
 	"time"
+
+	"github.com/D-xuanmo/Clipory/internal/i18n"
 )
 
 type TabCount struct {
@@ -41,7 +43,7 @@ func (s *Store) CreateTab(ctx context.Context, name string) (int64, error) {
 
 func (s *Store) RenameTab(ctx context.Context, id int64, name string) error {
 	if id < 3 {
-		return errors.New("内置分区不能改名")
+		return errors.New(i18n.T("内置分区不能改名", "Built-in tabs cannot be renamed"))
 	}
 	_, err := s.saveTabName(ctx, id, name)
 	return err
@@ -52,7 +54,7 @@ func (s *Store) RenameTab(ctx context.Context, id int64, name string) error {
 func (s *Store) saveTabName(ctx context.Context, id int64, name string) (int64, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
-		return 0, errors.New("请输入分区名称")
+		return 0, errors.New(i18n.T("请输入分区名称", "Please enter a tab name"))
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -64,7 +66,7 @@ func (s *Store) saveTabName(ctx context.Context, id int64, name string) (int64, 
 		return 0, err
 	}
 	if exists {
-		return 0, errors.New("分区名称已存在")
+		return 0, errors.New(i18n.T("分区名称已存在", "A tab with this name already exists"))
 	}
 	if id == 0 {
 		r, err := tx.ExecContext(ctx, `INSERT INTO tabs(name,position,created_at) SELECT ?,COALESCE(MAX(position),0)+1,? FROM tabs`, name, time.Now().UnixMilli())

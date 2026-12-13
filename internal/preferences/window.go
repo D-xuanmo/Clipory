@@ -10,8 +10,10 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/D-xuanmo/Clipory/assets"
+	"github.com/D-xuanmo/Clipory/internal/i18n"
 	"github.com/D-xuanmo/Clipory/internal/pastekey"
 	"github.com/D-xuanmo/Clipory/internal/settings"
 	"github.com/D-xuanmo/Clipory/internal/store"
@@ -25,10 +27,21 @@ const CheckForUpdatesLabel = "检查更新"
 
 var ctx = context.Background()
 
+// UpdateHooks connects the settings window to the app updater without requiring
+// the plugin to be active in headless unit tests.
+type UpdateHooks struct {
+	AvailableVersion   func() string
+	LastCheck          func() time.Time
+	Check              func()
+	AutomaticChecks    func() bool
+	SetAutomaticChecks func(bool)
+}
+
 type Window struct {
 	db       *store.Store
 	onChange func() error
 	native   *mygo.Window
+	Updates  UpdateHooks
 
 	page             settingsPage
 	guide            bool
@@ -67,6 +80,47 @@ func (w *Window) Show()           { w.open(false) }
 func (w *Window) ShowOnboarding() { w.open(true) }
 func (w *Window) Visible() bool   { return w.native != nil && w.native.IsVisible() }
 
+// Invalidate redraws the settings window when external state (such as update
+// availability) changes.
+func (w *Window) Invalidate() {
+	if w.native != nil {
+		w.native.Update(func() {
+			if w.native.IsVisible() {
+				w.native.Invalidate()
+			}
+		})
+	}
+}
+
+func (w *Window) availableUpdate() string {
+	if w.Updates.AvailableVersion != nil {
+		return strings.TrimSpace(w.Updates.AvailableVersion())
+	}
+	return ""
+}
+
+func (w *Window) lastUpdateCheck() time.Time {
+	if w.Updates.LastCheck != nil {
+		return w.Updates.LastCheck()
+	}
+	return time.Time{}
+}
+
+func (w *Window) checkForUpdates() {
+	if w.Updates.Check != nil {
+		w.Updates.Check()
+		return
+	}
+	updater.CheckForUpdates()
+}
+
+func (w *Window) windowTitle(guide bool) string {
+	if guide {
+		return i18n.T("欢迎使用 Clipory", "Welcome to Clipory")
+	}
+	return i18n.T("Clipory · 设置", "Clipory · Settings")
+}
+
 func (w *Window) open(guide bool) {
 	if w.busy != "" {
 		w.native.Show()
@@ -77,7 +131,7 @@ func (w *Window) open(guide bool) {
 	w.guide, w.message = guide, ""
 	w.recording, w.confirm = false, nil
 	if w.native == nil {
-		w.native = mygo.NewWindow(mygo.WindowOptions{Title: "Clipory · 设置", Width: 750, Height: 535, MinWidth: 580, MinHeight: 430, Hidden: true, Content: ui.View(w.view)})
+		w.native = mygo.NewWindow(mygo.WindowOptions{Title: w.windowTitle(false), Width: 760, Height: 580, MinWidth: 640, MinHeight: 460, Hidden: true, Content: ui.View(w.view)})
 		mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
 			if w.busy != "" {
 				e.PreventDefault()
@@ -98,21 +152,27 @@ func (w *Window) open(guide bool) {
 			}
 			w.native.Invalidate()
 		})
+		w.native.OnBlur(func() {
+			if w.recording {
+				w.recording = false
+				w.native.Invalidate()
+			}
+		})
 	}
 	w.reload()
 	if guide {
-		w.native.SetTitle("欢迎使用 Clipory")
+		w.native.SetTitle(w.windowTitle(true))
 		if resize {
 			w.native.SetMinimumSize(420, 320)
-			w.native.SetSize(520, 378)
+			w.native.SetSize(520, 390)
 			w.native.Center()
 		}
 		w.refreshPermissions()
 	} else {
-		w.native.SetTitle("Clipory · 设置")
+		w.native.SetTitle(w.windowTitle(false))
 		if resize {
-			w.native.SetMinimumSize(580, 430)
-			w.native.SetSize(720, 500)
+			w.native.SetMinimumSize(640, 460)
+			w.native.SetSize(760, 580)
 			w.native.Center()
 		}
 	}
@@ -150,6 +210,7 @@ func (w *Window) reload() {
 		values[key] = v
 	}
 	w.values = values
+	i18n.Set(values["appearance.language"])
 	w.atLogin = mygo.App.OpenAtLogin()
 	w.encrypted = w.db.Encrypted()
 	if n, err := strconv.Atoi(values["ignore.max_bytes"]); err == nil {
@@ -197,6 +258,12 @@ func (w *Window) save(key, value string) {
 		return
 	}
 	w.values[key], w.message = value, ""
+	if key == "appearance.language" {
+		i18n.Set(value)
+		if w.native != nil {
+			w.native.SetTitle(w.windowTitle(w.guide))
+		}
+	}
 	if err := w.onChange(); err != nil {
 		// Registration/appearance can fail at runtime (for example a reserved
 		// shortcut). Keep the stored preference and live panel in agreement.
@@ -204,6 +271,12 @@ func (w *Window) save(key, value string) {
 			restore := w.db.SetSetting(ctx, key, old)
 			if restore == nil {
 				w.values[key] = old
+				if key == "appearance.language" {
+					i18n.Set(old)
+					if w.native != nil {
+						w.native.SetTitle(w.windowTitle(w.guide))
+					}
+				}
 				restore = w.onChange()
 			}
 			err = errors.Join(err, restore)
@@ -237,62 +310,60 @@ func (w *Window) work(label string, action func() error) {
 }
 
 func (w *Window) view(c *ui.Context) {
+	pal := applyTheme(c)
 	if w.guide {
-		w.guideView(c)
+		w.guideView(c, pal)
 		return
 	}
-	pal := palette(c)
-	ui.Row(c).Fill().Background(ui.Hex(pal.Background)).Children(func() {
+	ui.Row(c).Fill().Background(pal.canvas).Children(func() {
 		w.sidebar(c, pal)
 		ui.Column(c).Grow(1).MinWidth(0).FillHeight().Children(func() {
 			page := pages[w.page]
-			ui.Scroll(c.Key(page.name)).FillWidth().Grow(1).Children(func() {
-				ui.Column(c).FillWidth().Padding(24, 20).Gap(16).Disabled(w.busy != "").Children(func() {
-					ui.Text(c, page.name).Role(ui.RoleHeading).Level(1).FontSize(22).FontWeight(650).TextColor(ui.Hex(pal.Text))
+			// Tarsier-style top header bar with hairline divider.
+			ui.Row(c).FillWidth().Height(44).Padding(0, 24).AlignItems(ui.Center).
+				BorderWidth(0, 0, 1, 0).BorderColor(pal.hairline).Children(func() {
+				ui.Text(c, pageTitle(w.page)).Role(ui.RoleHeading).Level(1).FontSize(14).FontWeight(600).TextColor(pal.text)
+			})
+			ui.Scroll(c.Key(page.key)).FillWidth().Grow(1).Children(func() {
+				ui.Column(c).FillWidth().Padding(16, 22).Gap(14).Disabled(w.busy != "").Children(func() {
 					if !w.loaded {
-						if ui.Button(c, "重试").Clicked() {
+						if actionButton(c, pal, "retry", i18n.T("重试", "Retry"), btnPrimary).Clicked() {
 							w.reload()
 						}
 						return
 					}
-					settingGroup(c).Children(func() {
-						switch w.page {
-						case generalPage:
-							w.general(c)
-						case tabsPage:
-							w.tabManagement(c)
-						case historyPage:
-							w.history(c)
-						case privacyPage:
-							w.privacy(c)
-						case aboutPage:
-							w.about(c)
-						}
-					})
-					if w.page == privacyPage {
-						settingGroup(c.Key("appFilters")).Role(ui.RoleGroup).Label("应用过滤").Children(func() {
-							w.ignoredApplications(c)
-						})
+					switch w.page {
+					case generalPage:
+						w.general(c, pal)
+					case tabsPage:
+						w.tabManagement(c, pal)
+					case historyPage:
+						w.history(c, pal)
+					case privacyPage:
+						w.privacy(c, pal)
+					case aboutPage:
+						w.about(c, pal)
 					}
 				})
 			})
-			ui.Row(c).FillWidth().Padding(10, 20).Gap(12).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).FillWidth().Height(footerHeight).Shrink(0).Padding(0, 24).Gap(12).AlignItems(ui.Center).
+				BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Children(func() {
 				switch {
 				case w.busy != "":
-					ui.Text(c, w.busy).Grow(1).MinWidth(0).FontSize(14)
+					ui.Text(c, w.busy).Grow(1).MinWidth(0).FontSize(12.5).TextColor(pal.text2)
 				case w.message != "":
-					ui.Text(c, w.message).Grow(1).MinWidth(0).FontSize(14).TextColor(ui.Hex(pal.Danger))
+					ui.Text(c, w.message).Grow(1).MinWidth(0).FontSize(12.5).TextColor(pal.danger)
 				default:
 					ui.Box(c).Grow(1)
 				}
-				if ui.Button(c, "完成").Disabled(w.busy != "").Clicked() {
+				if actionButton(c, pal, "done", i18n.T("完成", "Done"), btnSecondary).Disabled(w.busy != "").Clicked() {
 					w.Dismiss()
 				}
 			})
 		})
 	})
 	if w.confirm != nil {
-		answer := ui.AlertDialogWith(c, &w.confirmOpen, w.confirmTitle, w.confirmBody, ui.AlertButton{Label: "取消"}, ui.AlertButton{Label: "确认", Destructive: true})
+		answer := ui.AlertDialogWith(c, &w.confirmOpen, w.confirmTitle, w.confirmBody, ui.AlertButton{Label: i18n.T("取消", "Cancel")}, ui.AlertButton{Label: i18n.T("确认", "Confirm"), Destructive: true})
 		if answer != -1 || !w.confirmOpen {
 			action := w.confirm
 			w.confirm = nil
@@ -300,67 +371,32 @@ func (w *Window) view(c *ui.Context) {
 				action()
 			}
 		}
-	} else if c.Shortcut(0, ui.KeyEscape) && !w.recording {
+	} else if !w.recording && c.Shortcut(0, ui.KeyEscape) {
 		w.Dismiss()
 	}
 }
 
-func settingGroup(c *ui.Context) ui.Element {
-	border := ui.Hex(palette(c).Border)
-	return ui.Column(c).FillWidth().Radius(12).Border(1, border).Background(border).Gap(1).Clip()
-}
-
-func settingRow(c *ui.Context) ui.Element {
-	return ui.Row(c).FillWidth().MinHeight(49).Padding(9, 14).AlignItems(ui.Center).Gap(8).Background(ui.Hex(palette(c).Surface))
-}
-
-func row(c *ui.Context, title string, control func()) {
-	settingRow(c.Key(title)).Children(func() {
-		ui.Text(c, title).Grow(1).MinWidth(0).FontSize(14)
-		control()
-	})
-}
-
-func (w *Window) toggle(c *ui.Context, key, title string) {
-	row(c, title, func() {
+func (w *Window) toggle(c *ui.Context, pal prefsPalette, key, title, subtitle string) {
+	settingRow(c, pal, title, subtitle, func() {
 		w.switchValue(c, key, title, w.values[key] == "true", func(value bool) { w.save(key, strconv.FormatBool(value)) })
 	})
 }
 
 type option struct{ value, label string }
 
-func (w *Window) choice(c *ui.Context, key, title string, options ...option) {
-	row(c, title, func() {
-		labels := make([]string, len(options))
-		selected := w.values[key]
-		for i, o := range options {
-			labels[i] = o.label
-			if o.value == w.values[key] {
-				selected = o.label
-			}
-		}
-		draft := w.selections[key]
-		if draft == nil {
-			draft = new(string)
-			*draft = selected
-			w.selections[key] = draft
-		}
-		if !ui.Select(c, draft, labels).Label(title).Changed() {
-			return
-		}
-		selected = *draft
-		delete(w.selections, key)
-		for _, o := range options {
-			if o.label != selected {
-				continue
-			}
-			if (key == "history.limit" || key == "history.days") && isTighterLimit(w.values[key], o.value) {
-				w.ask("应用新的保留策略？", "超出新上限的历史将被清理。收藏的记录会保留。", func() { w.save(key, o.value); w.loadPage() })
+func (w *Window) segmented(c *ui.Context, pal prefsPalette, key, title, subtitle string, options ...option) {
+	settingRow(c, pal, title, subtitle, func() {
+		segmentedControl(c, pal, key, w.values[key], options, func(value string) {
+			if (key == "history.limit" || key == "history.days") && isTighterLimit(w.values[key], value) {
+				w.ask(
+					i18n.T("应用新的保留策略？", "Apply new retention policy?"),
+					i18n.T("超出新上限的历史将被清理。收藏的记录会保留。", "Older history beyond the new limit will be removed. Favorites will be kept."),
+					func() { w.save(key, value); w.loadPage() },
+				)
 			} else {
-				w.save(key, o.value)
+				w.save(key, value)
 			}
-			break
-		}
+		})
 	})
 }
 
@@ -393,43 +429,118 @@ func displayBytes(n int64) string {
 	return fmt.Sprintf("%.1f MiB", float64(n)/(1<<20))
 }
 
-const aboutIconSize = 52
+const aboutIconSize = 48
 const repositoryURL = "https://github.com/D-xuanmo/Clipory"
+const releasesURL = "https://github.com/D-xuanmo/Clipory/releases"
 
-func (w *Window) about(c *ui.Context) {
+func (w *Window) about(c *ui.Context, pal prefsPalette) {
 	ink := ui.Hex("#1653F9")
-	if c.Theme().Dark {
+	if pal.dark {
 		ink = ui.Hex("#FFFFFF")
 	}
-	settingRow(c).Padding(16, 14).Gap(10).Role(ui.RoleHeading).Level(2).Label("clipory").Children(func() {
-		if icon, err := aboutIcon(); err == nil {
-			ui.Image(c, icon).Size(aboutIconSize, aboutIconSize).AccessHidden(true)
-		} else {
-			ui.Text(c, "应用图标加载失败").Description(err.Error())
-		}
-		ui.Icon(c, wordmark).Width(design.WordmarkWidth).TextColor(ink).AccessHidden(true)
-	})
-	row(c, "版本", func() {
-		ui.Text(c, mygo.App.Version()).FontSize(14)
-		if ui.Button(c, CheckForUpdatesLabel).Clicked() {
-			updater.CheckForUpdates()
-		}
-	})
-	row(c, "许可证", func() { ui.Text(c, "MIT License").FontSize(14) })
-	row(c, "Git 仓库", func() {
-		if ui.Link(c, repositoryURL, "").FontSize(14).Clicked() {
-			w.message = ""
-			c.OpenURLThen(repositoryURL, func(err error) {
-				if err != nil {
-					w.fail(fmt.Errorf("无法打开仓库地址：%w", err))
-				}
+	card := ui.Column(c.Key("aboutCard")).FillWidth().Padding(16).Gap(0).Radius(12).
+		Background(pal.card).Border(1, pal.hairline).Shadow(0, 1.5, 4, 0, pal.cardShadow)
+	card.Children(func() {
+		// Brand hero row.
+		ui.Row(c).FillWidth().Padding(4, 0, 14, 0).Gap(12).AlignItems(ui.Center).Role(ui.RoleHeading).Level(2).Label("clipory").Children(func() {
+			if icon, err := aboutIcon(); err == nil {
+				ui.Image(c, icon).Size(aboutIconSize, aboutIconSize).Radius(11).Clip().Shrink(0).AccessHidden(true)
+			} else {
+				ui.Text(c, i18n.T("应用图标加载失败", "Failed to load app icon")).Description(err.Error())
+			}
+			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
+				ui.Icon(c, wordmark).Width(design.WordmarkWidth).TextColor(ink).AccessHidden(true)
+				ui.Text(c, i18n.T("本地优先、轻量加密的剪贴板历史管理工具", "Local-first, encrypted clipboard history manager")).FontSize(11.5).TextColor(pal.text2)
+			})
+		})
+		rowDivider(c, pal)
+
+		// Tarsier-style software update block.
+		avail := w.availableUpdate()
+		lastCheck := w.lastUpdateCheck()
+		curVer := formatVersion(mygo.App.Version())
+		ui.Column(c.Key("updateBlock")).FillWidth().Padding(10, 0).Gap(10).Children(func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
+				ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
+					ui.Row(c).AlignItems(ui.Center).Gap(7).Children(func() {
+						ui.Text(c, i18n.T("软件更新", "Software Update")).FontSize(13).FontWeight(500).TextColor(pal.text)
+						if avail != "" {
+							ui.Row(c).Padding(2, 8).Radius(999).Gap(5).AlignItems(ui.Center).Background(pal.updateFill).Shrink(0).Children(func() {
+								ui.Box(c).Size(6, 6).Radius(999).Background(pal.update).Shrink(0)
+								ui.Text(c, i18n.Tf("发现新版本 %s", "New %s", formatVersion(avail))).SingleLine().FontSize(11).FontWeight(600).TextColor(pal.updateText)
+							})
+						} else if !lastCheck.IsZero() {
+							pillBadge(c, i18n.T("已是最新", "Up to Date"), pal.successFill, pal.success)
+						}
+					})
+					var statusLine string
+					switch {
+					case avail != "" && !lastCheck.IsZero():
+						statusLine = i18n.Tf("当前 %s → 最新 %s · 检测于 %s", "Current %s → Latest %s · Checked %s", curVer, formatVersion(avail), lastCheck.Local().Format("15:04"))
+					case avail != "":
+						statusLine = i18n.Tf("当前 %s → 最新 %s", "Current %s → Latest %s", curVer, formatVersion(avail))
+					case !lastCheck.IsZero():
+						statusLine = i18n.Tf("当前 %s · 上次检测 %s", "Current %s · Last checked %s", curVer, lastCheck.Local().Format("2006-01-02 15:04"))
+					default:
+						statusLine = i18n.Tf("当前版本 %s", "Current version %s", curVer)
+					}
+					ui.Text(c, statusLine).FontSize(11.5).TextColor(pal.text2)
+				})
+				ui.Row(c).AlignItems(ui.Center).Gap(6).Shrink(0).Children(func() {
+					if avail != "" {
+						if actionButtonWithIcon(c, pal, "updateNow", i18n.T("立即更新", "Update Now"), downloadUpdateIcon, btnPrimary).Clicked() {
+							w.checkForUpdates()
+						}
+					} else {
+						if actionButtonWithIcon(c, pal, "checkUpdates", i18n.T(CheckForUpdatesLabel, "Check for Updates"), refreshUpdateIcon, btnSecondary).Clicked() {
+							w.checkForUpdates()
+						}
+					}
+				})
+			})
+			if avail != "" {
+				ui.Row(c).FillWidth().Padding(9, 12).Radius(8).Background(pal.subtle).Border(1, pal.updateBorder).AlignItems(ui.Center).Gap(10).Children(func() {
+					ui.Text(c, i18n.Tf("Clipory %s 已发布，点击「立即更新」下载并安装", "Clipory %s is available — click \"Update Now\" to download and install", formatVersion(avail))).FontSize(11.5).TextColor(pal.text).Grow(1).MinWidth(0)
+					if ui.Link(c, i18n.T("发布说明 →", "Release Notes →"), "").FontSize(11.5).TextColor(pal.accent).Shrink(0).Clicked() {
+						w.message = ""
+						c.OpenURLThen(releasesURL, func(err error) {
+							if err != nil {
+								w.fail(fmt.Errorf(i18n.T("无法打开发布说明：%w", "Unable to open release notes: %w"), err))
+							}
+						})
+					}
+				})
+			}
+		})
+		if w.Updates.AutomaticChecks != nil && w.Updates.SetAutomaticChecks != nil {
+			rowDivider(c, pal)
+			settingRow(c, pal, i18n.T("自动检查更新", "Check for Updates Automatically"), "", func() {
+				w.switchValue(c, "autoUpdate", i18n.T("自动检查更新", "Check for Updates Automatically"), w.Updates.AutomaticChecks(), func(enabled bool) {
+					w.Updates.SetAutomaticChecks(enabled)
+				})
 			})
 		}
-	})
-	settingRow(c).Children(func() {
-		if ui.Button(c, "查看使用引导").Clicked() {
-			w.ShowOnboarding()
-		}
+		rowDivider(c, pal)
+		settingRow(c, pal, i18n.T("许可证", "License"), "", func() {
+			pillBadge(c, "MIT License", pal.subtle, pal.text2)
+		})
+		rowDivider(c, pal)
+		settingRow(c, pal, i18n.T("Git 仓库", "Git Repository"), "", func() {
+			if ui.Link(c, repositoryURL, "").FontSize(12).TextColor(pal.accent).Clicked() {
+				w.message = ""
+				c.OpenURLThen(repositoryURL, func(err error) {
+					if err != nil {
+						w.fail(fmt.Errorf(i18n.T("无法打开仓库地址：%w", "Unable to open repository URL: %w"), err))
+					}
+				})
+			}
+		})
+		rowDivider(c, pal)
+		settingRow(c, pal, i18n.T("使用引导", "Onboarding Guide"), "", func() {
+			if actionButton(c, pal, "onboarding", i18n.T("查看使用引导", "Show Guide"), btnSecondary).Clicked() {
+				w.ShowOnboarding()
+			}
+		})
 	})
 }
 
@@ -443,50 +554,61 @@ func (w *Window) refreshPermissions() {
 	w.clipboardStatus, w.clipboardBlocked = clipboardPermission()
 }
 
-func palette(c *ui.Context) design.Palette {
-	if c.Theme().Dark {
-		return design.Dark
-	}
-	return design.Light
-}
-
-func (w *Window) guideView(c *ui.Context) {
-	pal := palette(c)
-	access := "辅助功能已授权。选中记录后按回车即可粘贴。"
+func (w *Window) guideView(c *ui.Context, pal prefsPalette) {
+	access := i18n.T("辅助功能已授权。选中记录后按回车即可粘贴。", "Accessibility permission granted. Press Enter on any item to paste.")
 	switch {
 	case runtime.GOOS == "darwin" && errors.Is(w.pasteAccess, pastekey.ErrAccessibility):
-		access = "在系统设置中为 Clipory 开启辅助功能。授权前仍可打开面板和手动粘贴。"
+		access = i18n.T("在系统设置中为 Clipory 开启辅助功能。授权前仍可打开面板和手动粘贴。", "Enable Accessibility for Clipory in System Settings. You can still open the panel and paste manually before granting it.")
 	case w.pasteAccess != nil:
 		access = w.pasteAccess.Error()
 	case runtime.GOOS == "windows":
-		access = "可以向相同权限级别的前台应用粘贴。"
+		access = i18n.T("可以向相同权限级别的前台应用粘贴。", "Can paste into foreground apps running at the same privilege level.")
 	}
-	ui.Column(c).Fill().Background(ui.Hex(pal.Surface)).Children(func() {
+	ui.Column(c).Fill().Background(pal.canvas).Children(func() {
 		ui.Scroll(c).FillWidth().Grow(1).Children(func() {
-			ui.Column(c).FillWidth().Padding(20).Gap(12).Children(func() {
-				ui.Text(c, "开始使用 Clipory").FontSize(23)
-				ui.Text(c, "点击菜单栏或托盘里的「打开 Clipory」，或按 "+w.values["hotkey.toggle"]+" 唤出面板。").FillWidth()
-				for _, item := range []struct{ title, detail string }{
-					{"剪贴板读取", w.clipboardStatus + " 复制的内容保存在本机，带有系统密码标记的内容会自动跳过。"},
-					{"粘贴回前台应用", access},
+			ui.Column(c).FillWidth().Padding(22, 24).Gap(14).Children(func() {
+				ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
+					if icon, err := aboutIcon(); err == nil {
+						ui.Image(c, icon).Size(40, 40).Radius(9).Clip().Shrink(0).AccessHidden(true)
+					}
+					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+						ui.Text(c, i18n.T("开始使用 Clipory", "Get Started with Clipory")).FontSize(18).FontWeight(700).TextColor(pal.text)
+						ui.Text(c, i18n.Tf(
+							"点击菜单栏或托盘里的「打开 Clipory」，或按 %s 唤出面板。",
+							"Click \"Open Clipory\" in the menu bar or press %s to show the panel.",
+							w.values["hotkey.toggle"],
+						)).FontSize(12).FillWidth().TextColor(pal.text2)
+					})
+				})
+				for _, item := range []struct{ key, title, detail string }{
+					{
+						"clipboard",
+						i18n.T("剪贴板读取", "Clipboard Access"),
+						w.clipboardStatus + i18n.T(" 复制的内容保存在本机，带有系统密码标记的内容会自动跳过。", " Copied items stay on this device, and password-marked items are skipped automatically."),
+					},
+					{
+						"paste",
+						i18n.T("粘贴回前台应用", "Paste to Frontmost App"),
+						access,
+					},
 				} {
-					ui.Column(c.Key(item.title)).FillWidth().Padding(12).Gap(4).Radius(9).Background(ui.Hex(pal.Surface2)).Border(1, ui.Hex(pal.Border)).Children(func() {
-						ui.Text(c, item.title).FontSize(15)
-						ui.Text(c, item.detail).FontSize(13).FillWidth().TextColor(ui.Hex(pal.Text2))
+					ui.Column(c.Key(item.key)).FillWidth().Padding(14).Gap(4).Radius(12).Background(pal.card).Border(1, pal.hairline).Shadow(0, 1.5, 4, 0, pal.cardShadow).Children(func() {
+						ui.Text(c, item.title).FontSize(13.5).FontWeight(600).TextColor(pal.text)
+						ui.Text(c, item.detail).FontSize(12).FillWidth().TextColor(pal.text2)
 					})
 				}
 				if w.message != "" {
-					ui.Text(c, w.message).FillWidth().TextColor(ui.Hex(pal.Danger))
+					ui.Text(c, w.message).FillWidth().FontSize(12).TextColor(pal.danger)
 				}
 			})
 		})
-		ui.Row(c).FillWidth().Background(ui.Hex(pal.Surface2)).BorderWidth(1, 0, 0, 0).BorderColor(ui.Hex(pal.Border)).Padding(9, 16).AlignItems(ui.Center).Children(func() {
-			if ui.Button(c, "稍后").Clicked() {
+		ui.Row(c).FillWidth().Height(50).Background(pal.sidebar).BorderWidth(1, 0, 0, 0).BorderColor(pal.hairline).Padding(0, 20).AlignItems(ui.Center).Children(func() {
+			if actionButton(c, pal, "later", i18n.T("稍后", "Later"), btnSecondary).Clicked() {
 				w.Dismiss()
 			}
 			ui.Box(c).Grow(1)
 			if runtime.GOOS == "darwin" && (w.pasteAccess != nil || w.clipboardBlocked) {
-				if ui.Button(c, "打开系统设置").Clicked() {
+				if actionButton(c, pal, "openSystemSettings", i18n.T("打开系统设置", "Open System Settings"), btnPrimary).Clicked() {
 					var err error
 					if w.pasteAccess != nil {
 						err = design.OpenAccessibilitySettings()
@@ -497,7 +619,7 @@ func (w *Window) guideView(c *ui.Context) {
 						w.fail(err)
 					}
 				}
-			} else if ui.Button(c, "完成").Clicked() {
+			} else if actionButton(c, pal, "guideDone", i18n.T("完成", "Done"), btnPrimary).Clicked() {
 				w.Dismiss()
 			}
 		})

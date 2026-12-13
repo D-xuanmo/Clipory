@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"strings"
+	"time"
 
 	"github.com/D-xuanmo/Clipory/internal/core"
 )
@@ -132,4 +133,15 @@ func (s *Store) Clip(ctx context.Context, id int64) (core.Clip, error) {
 	var c core.Clip
 	err := s.db.QueryRowContext(ctx, "SELECT "+columns+" FROM clips c WHERE id=? AND deleted_at IS NULL AND is_secret=0", id).Scan(&c.ID, &c.Content, &c.Kind, &c.Hash, &c.Bytes, &c.SourceApp, &c.BundleID, &c.IconKey, &c.Meta, &c.Secret, &c.CreatedAt, &c.LastUsedAt, &c.UseCount)
 	return c, err
+}
+
+// TouchClip moves an existing clip to the front of recent history when reused
+// from the panel.
+func (s *Store) TouchClip(ctx context.Context, id int64, at time.Time) error {
+	t := at.UnixMilli()
+	_, err := s.db.ExecContext(ctx, `UPDATE clips
+		SET last_used_at=max(?,coalesce((SELECT max(last_used_at)+1 FROM clips WHERE deleted_at IS NULL AND id<>?),?)),
+		    use_count=use_count+1
+		WHERE id=? AND deleted_at IS NULL AND is_secret=0`, t, id, t, id)
+	return err
 }

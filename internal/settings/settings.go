@@ -26,6 +26,7 @@ func Defaults() map[string]string {
 		shortcut = ui.WindowsShortcut
 	}
 	return map[string]string{
+		"appearance.language":    "auto",
 		"appearance.layout":      "card",
 		"appearance.theme":       ui.DefaultTheme,
 		"appearance.show_source": "true",

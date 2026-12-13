@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 
 	"github.com/D-xuanmo/Clipory/internal/core"
+	"github.com/D-xuanmo/Clipory/internal/i18n"
 	"github.com/D-xuanmo/Clipory/internal/store"
 	d "github.com/D-xuanmo/Clipory/internal/ui"
 	"github.com/egoist/mygo/transfer"
@@ -101,7 +102,7 @@ func (p *Panel) fileImageSized(c *ui.Context, area ui.Element, card *store.Card,
 	cached := store.FilePreview(card.Meta)
 	if stored {
 		if !filepath.IsLocal(content) {
-			return &fileImageResult{message: "无效的图片存储路径"}
+			return &fileImageResult{message: i18n.T("无效的图片存储路径", "Invalid image storage path")}
 		}
 		path = filepath.Join(p.dir, content)
 		if cached == "" {
@@ -159,11 +160,11 @@ func (p *Panel) fileImageSized(c *ui.Context, area ui.Element, card *store.Card,
 				result.image = nil
 				switch {
 				case errors.Is(err, os.ErrPermission):
-					result.message = "没有权限读取原图"
+					result.message = i18n.T("没有权限读取原图", "No permission to read original image")
 				case errors.Is(err, os.ErrNotExist):
-					result.message = "找不到原图"
+					result.message = i18n.T("找不到原图", "Original image not found")
 				default:
-					result.message = "无法读取原图"
+					result.message = i18n.T("无法读取原图", "Unable to read original image")
 				}
 			}
 			if work.Err() != nil || (result.image == nil && result.message == "") {

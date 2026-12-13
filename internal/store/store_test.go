@@ -42,26 +42,12 @@ func TestCaptureAndSearch(t *testing.T) {
 	if got := add(core.DedupWindow); got != first {
 		t.Fatal("5s boundary did not deduplicate")
 	}
-	second := add(2*core.DedupWindow + time.Millisecond)
-	if first == second {
-		t.Fatal("merged outside rolling window")
+	other, e := s.Capture(ctx, core.Sample{Text: "另一条记录"}, "", start.Add(core.DedupWindow+time.Second))
+	if e != nil {
+		t.Fatal(e)
 	}
-	if id, e := s.Capture(ctx, core.Sample{Text: "secret", Secret: true}, "", start); e != nil || id != 0 {
-		t.Fatal("secret captured", e)
-	}
-	reopened := openTest(t, dir)
-	for _, q := range []string{"", "剪", "剪贴", "剪贴板", "%", "\"引号\""} {
-		rows, e := reopened.Search(ctx, 1, q, 20)
-		if e != nil || len(rows) != 2 {
-			t.Fatalf("%q found %d, err=%v", q, len(rows), e)
-		}
-		if rows[0].ID != second || rows[1].UseCount != 2 || rows[1].CreatedAt != start.UnixMilli() {
-			t.Fatal("incorrect order or dedup fields")
-		}
-	}
-	rows, e := s.Search(ctx, 1, "*", 20)
-	if e != nil || len(rows) != 0 {
-		t.Fatal("unexpected wildcard", e)
+	if e = s.SetCardTitle(ctx, first, "常用文本"); e != nil {
+		t.Fatal(e)
 	}
 	tab, e := s.CreateTab(ctx, "工作")
 	if e != nil {
@@ -71,6 +57,40 @@ func TestCaptureAndSearch(t *testing.T) {
 		if e = s.AddToTab(ctx, v, first); e != nil {
 			t.Fatal(e)
 		}
+	}
+	// Recopying the same content long after the old dedup window bumps the
+	// existing record to the front while preserving its title and tabs.
+	if got := add(time.Hour); got != first {
+		t.Fatalf("recopy created new record %d instead of reusing %d", got, first)
+	}
+	if id, e := s.Capture(ctx, core.Sample{Text: "secret", Secret: true}, "", start); e != nil || id != 0 {
+		t.Fatal("secret captured", e)
+	}
+	reopened := openTest(t, dir)
+	for _, q := range []string{"", "剪", "剪贴", "剪贴板", "%", "\"引号\""} {
+		rows, e := reopened.Search(ctx, 1, q, 20)
+		wantLen := 1
+		if q == "" {
+			wantLen = 2
+		}
+		if e != nil || len(rows) != wantLen {
+			t.Fatalf("%q found %d, err=%v", q, len(rows), e)
+		}
+		if rows[0].ID != first || rows[0].UseCount != 3 || rows[0].CreatedAt != start.UnixMilli() || rows[0].LastUsedAt != start.Add(time.Hour).UnixMilli() {
+			t.Fatalf("incorrect order or dedup fields: %+v", rows[0])
+		}
+	}
+	// TouchClip moves an older record back to the front.
+	if e = reopened.TouchClip(ctx, other, start.Add(2*time.Hour)); e != nil {
+		t.Fatal(e)
+	}
+	history, e := reopened.PanelHistory(ctx, "")
+	if e != nil || len(history.Cards[HistoryTab]) != 2 || history.Cards[HistoryTab][0].ID != other || history.Cards[HistoryTab][1].CustomTitle != "常用文本" {
+		t.Fatalf("unexpected history order after TouchClip: %+v, err=%v", history.Cards[HistoryTab], e)
+	}
+	rows, e := s.Search(ctx, 1, "*", 20)
+	if e != nil || len(rows) != 0 {
+		t.Fatal("unexpected wildcard", e)
 	}
 	if e = s.DeleteTab(ctx, tab); e != nil {
 		t.Fatal(e)

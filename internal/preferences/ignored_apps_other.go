@@ -7,14 +7,15 @@ import (
 	"path/filepath"
 	"runtime"
 
+	"github.com/D-xuanmo/Clipory/internal/i18n"
 	"github.com/egoist/mygo"
 )
 
 func (w *Window) chooseIgnoredApps() {
-	opts := mygo.OpenDialogOptions{Parent: w.native, Title: "选择要忽略的应用", ButtonLabel: "添加", Multiple: true}
+	opts := mygo.OpenDialogOptions{Parent: w.native, Title: i18n.T("选择要忽略的应用", "Select Apps to Ignore"), ButtonLabel: i18n.T("添加", "Add"), Multiple: true}
 	if runtime.GOOS == "windows" {
 		opts.DefaultPath = os.Getenv("ProgramFiles")
-		opts.Filters = []mygo.FileFilter{{Name: "应用程序", Extensions: []string{"exe"}}}
+		opts.Filters = []mygo.FileFilter{{Name: i18n.T("应用程序", "Applications"), Extensions: []string{"exe"}}}
 	}
 	paths, err := mygo.Dialog.Open(opts)
 	if err != nil {
